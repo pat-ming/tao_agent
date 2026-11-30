@@ -44,7 +44,7 @@ def open_app(app: str) -> str:
         return f"Failed to open {app}: {describe_failure(stderr, returncode)}"
     return f"Opened {app}."
 
-def quit_entire_app(app: str) -> str:
+def quit_app(app: str) -> str:
     returncode, _, stderr = run_subprocess("osascript", ["-e", f'quit app "{app}"'])
     if returncode != 0:
         return f"Failed to quit {app}: {describe_failure(stderr, returncode)}"
