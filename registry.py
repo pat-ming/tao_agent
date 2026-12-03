@@ -17,18 +17,6 @@ TOOL_SCHEMAS = [
     {
         "name": "open_app",
         "description": "Open a Mac application by its exact name, e.g. 'Spotify' or 'Google Chrome'. "
-                       "If unsure of the exact name, call list_installed_apps first.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "app": {"type": "string", "description": "Exact application name"},
-            },
-            "required": ["app"],
-        },
-    },
-    {
-        "name": "open_app",
-        "description": "Open a Mac application by its exact name, e.g. 'Spotify' or 'Google Chrome'. "
                        "If unsure of the exact name, call list_open_apps first.",
         "input_schema": {
             "type": "object",
