@@ -66,14 +66,6 @@ def is_running(app: str) -> bool:
         raise RuntimeError(f"Failed to check if {app} is running: {describe_failure(stderr, returncode)}")
     return stdout == "true"
 
-# --- BROWSER THINGS ---
-# opens a url, ex: https://overleaf.com
-def open_url(url: str) -> str:
-    returncode, _, stderr = run_subprocess("open", [url])
-    if returncode != 0:
-        return f"Failed to open {url}: {describe_failure(stderr, returncode)}"
-    return f"Opened {url}."
-
 LIST_WINDOWS_SCRIPT = """
 on run
     tell application "Google Chrome" to get id of every window
@@ -87,18 +79,13 @@ def list_windows() -> list[str]:
         return []
     return [window_id.strip() for window_id in window_ids.split(",")]
 
-LIST_TABS_SCRIPT = """
-on run argv
-    tell application "Google Chrome" to get id of every tab of window id ((item 1 of argv) as integer)
-end run
-"""
-def list_tabs(window_id: str) -> list[str]:
-    returncode, tab_ids, stderr = run_applescript(LIST_TABS_SCRIPT, [window_id])
+# --- BROWSER THINGS ---
+# opens a url, ex: https://overleaf.com
+def open_url(url: str) -> str:
+    returncode, _, stderr = run_subprocess("open", [url])
     if returncode != 0:
-        raise RuntimeError(f"Failed to list tabs for window {window_id}: {describe_failure(stderr, returncode)}")
-    if not tab_ids:
-        return []
-    return [tab_id.strip() for tab_id in tab_ids.split(",")]
+        return f"Failed to open {url}: {describe_failure(stderr, returncode)}"
+    return f"Opened {url}."
 
 def describe_tabs() -> str:
     try:
@@ -155,8 +142,7 @@ def list_open_apps() -> str:
     apps = [app.strip() for app in stdout.strip().split(',')]
 
     return "\n".join(apps)
- 
-# --- MISCELLANEOUS ---
+
 # TTS. (Mac AI? TTS? Can explore later) 
 def speak(speech: str) -> str:
     returncode, _, stderr = run_subprocess("say", [speech])
