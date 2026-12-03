@@ -6,19 +6,18 @@ Obviously, part of this is vibe coded. I would be stupid not to. But, I want to 
 
 ## Tools
 
-Helper functions:
+Helper functions: (Low-level. Not to be accessed by the Agent)
 - `run_subprocess` imports from subprocess and runs shell commands.
 - `run_applescript` is for the `osascript` cases.
+- `get_tab_details` gets the details of each tab (id, name, url) for a given Chrome window.
 - `describe_faillure` came up quite a bit so I decided to shove it into a helper for simplicity.
+- `is_running` checks if an app is running.
+- `list_windows` lists open Chrome windows.
 
-Browser (Chrome):
+AI Functions: (High-level functions which can be used by the Agent)
 - `open_url` opens a url.
-- `list_windows` lists the open Chrome windows (ids).
-- `list_tabs` lists each tab (ids) within a window.
-
-Applications (General):
+- `describe_tabs` outputs a structured description of windows and which tabs they have.
 - `open_app` opens an application.
 - `quit_app` quits an application.
-
-Miscellanous:
-- `speak` uses Mac TTS.
+- `list_open_apps` lists every open app.
+- `speak` speaks uses Mac TTS.

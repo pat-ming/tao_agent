@@ -55,6 +55,17 @@ def get_tab_details(window_id: str) -> list[tuple[str, str, str]]:
 def describe_failure(stderr: str, returncode: int) -> str:
     return stderr or f"exit code {returncode}"
 
+IS_RUNNING_SCRIPT = """
+on run argv
+    tell application "System Events" to return (name of every process) contains (item 1 of argv)
+end run    
+"""
+def is_running(app: str) -> bool:
+    returncode, stdout, stderr = run_applescript(IS_RUNNING_SCRIPT, [app])
+    if returncode != 0:
+        raise RuntimeError(f"Failed to check if {app} is running: {describe_failure(stderr, returncode)}")
+    return stdout == "true"
+
 # --- BROWSER THINGS ---
 # opens a url, ex: https://overleaf.com
 def open_url(url: str) -> str:
@@ -113,17 +124,6 @@ def open_app(app: str) -> str:
     if returncode != 0:
         return f"Failed to open {app}: {describe_failure(stderr, returncode)}"
     return f"Opened {app}."
-
-IS_RUNNING_SCRIPT = """
-on run argv
-    tell application "System Events" to return (name of every process) contains (item 1 of argv)
-end run    
-"""
-def is_running(app: str) -> bool:
-    returncode, stdout, stderr = run_applescript(IS_RUNNING_SCRIPT, [app])
-    if returncode != 0:
-        raise RuntimeError(f"Failed to check if {app} is running: {describe_failure(stderr, returncode)}")
-    return stdout == "true"
 
 QUIT_SCRIPT = """
 on run argv
