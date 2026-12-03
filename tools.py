@@ -1,18 +1,61 @@
 import subprocess
 
-""" HELPERS """
+# --- HELPERS ---
 # Runs a command and returns (returncode, stdout, stderr), with stdout/stderr stripped.
 # returncode is success signal (0 = success, nonzero is failure)
 # Interpreting the output is left to each tool.
-def run_subprocess(command: str, args: list[str]) -> tuple[int, str, str]:
-    result = subprocess.run([command] + args, capture_output=True, text=True)
-    return (result.returncode, result.stdout.strip(), result.stderr.strip())
+def run_subprocess(command: str, args: list[str], timeout: float = 10) -> tuple[int, str, str]:
+    try:
+        result = subprocess.run([command] + args, capture_output=True, text=True, timeout=timeout)
+        return (result.returncode, result.stdout.strip(), result.stderr.strip())
+    except FileNotFoundError:
+        return (127, "", f"command not found: {command}")
+    except subprocess.TimeoutExpired:
+        return (124, "", f"command timed out after {timeout}s: {command}")
 
-# simple helper to shorten code
+# sample script: 'tell application "Spotify" to playpause'
+def run_applescript(script: str, data: list[str] | None = None, timeout: float = 10) -> tuple[int, str, str]:
+    osa_args = []
+    for line in script.splitlines():
+        if line.strip():
+            osa_args.extend(["-e", line])
+    if data:
+        osa_args.extend(data)
+    return run_subprocess("osascript", osa_args, timeout=timeout)
+
+TAB_DETAILS_SCRIPT = """
+on run argv
+    set sep to character id 9
+    set nl to linefeed
+    set out to ""
+    tell application "Google Chrome"
+        repeat with t in tabs of window id ((item 1 of argv) as integer)
+            set out to out & (id of t) & sep & (title of t) & sep & (URL of t) & nl
+        end repeat
+    end tell
+    return out
+end run
+"""
+def get_tab_details(window_id: str) -> list[tuple[str, str, str]]:
+    returncode, stdout, stderr = run_applescript(TAB_DETAILS_SCRIPT, [window_id])
+    if returncode != 0:
+        raise RuntimeError((f"Failed to get tab details for window {window_id}: {describe_failure(stderr, returncode)}"))
+    out = []
+    tabs = stdout.splitlines()
+    for tab in tabs:
+        try: 
+            tab_id, title, url = tab.split("\t")
+        except ValueError:
+            raise RuntimeError(f"Unexpected tab line from Chrome {tab!r}")
+        out.append((tab_id, title, url))
+ 
+    return out
+    
+# simple helper to shorten code. Assume always works.
 def describe_failure(stderr: str, returncode: int) -> str:
     return stderr or f"exit code {returncode}"
 
-""" BROWSER THINGS """
+# --- BROWSER THINGS ---
 # opens a url, ex: https://overleaf.com
 def open_url(url: str) -> str:
     returncode, _, stderr = run_subprocess("open", [url])
@@ -20,23 +63,50 @@ def open_url(url: str) -> str:
         return f"Failed to open {url}: {describe_failure(stderr, returncode)}"
     return f"Opened {url}."
 
+LIST_WINDOWS_SCRIPT = """
+on run
+    tell application "Google Chrome" to get id of every window
+end run
+"""
 def list_windows() -> list[str]:
-    returncode, window_ids, stderr = run_subprocess("osascript", ["-e", 'tell application "Google Chrome" to get id of every window'])
+    returncode, window_ids, stderr = run_applescript(LIST_WINDOWS_SCRIPT)
     if returncode != 0:
         raise RuntimeError(f"Failed to list Chrome windows: {describe_failure(stderr, returncode)}")
     if not window_ids:
         return []
     return [window_id.strip() for window_id in window_ids.split(",")]
 
-def list_tabs(id: str) -> list[str]:
-    returncode, tab_ids, stderr = run_subprocess("osascript", ["-e", f'tell application "Google Chrome" to get id of every tab of window id {id}'])
+LIST_TABS_SCRIPT = """
+on run argv
+    tell application "Google Chrome" to get id of every tab of window id ((item 1 of argv) as integer)
+end run
+"""
+def list_tabs(window_id: str) -> list[str]:
+    returncode, tab_ids, stderr = run_applescript(LIST_TABS_SCRIPT, [window_id])
     if returncode != 0:
-        raise RuntimeError(f"Failed to list tabs for window {id}: {describe_failure(stderr, returncode)}")
+        raise RuntimeError(f"Failed to list tabs for window {window_id}: {describe_failure(stderr, returncode)}")
     if not tab_ids:
         return []
     return [tab_id.strip() for tab_id in tab_ids.split(",")]
 
-""" APPLICATIONS """
+def describe_tabs() -> str:
+    try:
+        if not is_running("Google Chrome"):
+            return "Google Chrome is not currently open."
+
+        window_descriptions = []
+        window_ids = list_windows()
+        if not window_ids:
+            return "Chrome is open but has no windows"
+        for window_id in window_ids:
+            lines = [f"\t{tab_id} | {title} | {url}" for tab_id, title, url in get_tab_details(window_id)]
+            window_descriptions.append(f"Window {window_id}\n{"\n".join(lines)}")
+
+        return "\n".join(window_descriptions)
+    except RuntimeError as e:
+        return f"There was a RuntimeError. Failed to describe tabs: {e}"
+
+# --- APPLICATIONS ---
 # opens an app, ex: Spotify, Lunar Client, etc. 
 def open_app(app: str) -> str:
     returncode, _, stderr = run_subprocess("open", ["-a", app])
@@ -44,16 +114,55 @@ def open_app(app: str) -> str:
         return f"Failed to open {app}: {describe_failure(stderr, returncode)}"
     return f"Opened {app}."
 
+IS_RUNNING_SCRIPT = """
+on run argv
+    tell application "System Events" to return (name of every process) contains (item 1 of argv)
+end run    
+"""
+def is_running(app: str) -> bool:
+    returncode, stdout, stderr = run_applescript(IS_RUNNING_SCRIPT, [app])
+    if returncode != 0:
+        raise RuntimeError(f"Failed to check if {app} is running: {describe_failure(stderr, returncode)}")
+    return stdout == "true"
+
+QUIT_SCRIPT = """
+on run argv
+    tell application (item 1 of argv) to quit
+end run
+"""
 def quit_app(app: str) -> str:
-    returncode, _, stderr = run_subprocess("osascript", ["-e", f'quit app "{app}"'])
+    try:
+        running = is_running(app)
+    except RuntimeError as e:
+        return f"Failed to check {app}: {e}"
+    if not running:
+        return f"{app} wasn't running."
+    
+    returncode, _, stderr = run_applescript(QUIT_SCRIPT, [app])
     if returncode != 0:
         return f"Failed to quit {app}: {describe_failure(stderr, returncode)}"
     return f"Quit {app}."
 
-""" MISCELLANEOUS """
-# TTS. (AI?) 
+LIST_OPEN_APPS_SCRIPT = """
+on run
+    tell application "System Events" to get name of every process whose background only is false
+end run
+"""
+def list_open_apps() -> str:
+    returncode, stdout, stderr = run_applescript(LIST_OPEN_APPS_SCRIPT)
+    if returncode != 0:
+        return f"Failed to list apps: {describe_failure(stderr, returncode)}"
+    apps = [app.strip() for app in stdout.strip().split(',')]
+
+    return "\n".join(apps)
+ 
+# --- MISCELLANEOUS ---
+# TTS. (Mac AI? TTS? Can explore later) 
 def speak(speech: str) -> str:
     returncode, _, stderr = run_subprocess("say", [speech])
     if returncode != 0:
         return f"Failed to speak: {describe_failure(stderr, returncode)}"
     return "Spoke the text."
+
+if __name__ == "__main__":
+    pass
