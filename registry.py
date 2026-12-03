@@ -1,5 +1,5 @@
 # registry.py
-from tools import open_url, open_app, quit_app, list_open_apps, describe_tabs, speak
+from tools import open_url, open_app, quit_app, list_open_apps, describe_tabs, list_installed_apps, speak
 
 # What the AI sees.
 TOOL_SCHEMAS = [
@@ -12,6 +12,18 @@ TOOL_SCHEMAS = [
                 "url": {"type": "string", "description": "Full URL, e.g. https://www.overleaf.com"},
             },
             "required": ["url"],
+        },
+    },
+    {
+        "name": "open_app",
+        "description": "Open a Mac application by its exact name, e.g. 'Spotify' or 'Google Chrome'. "
+                       "If unsure of the exact name, call list_installed_apps first.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "app": {"type": "string", "description": "Exact application name"},
+            },
+            "required": ["app"],
         },
     },
     {
@@ -50,6 +62,12 @@ TOOL_SCHEMAS = [
         "input_schema": {"type": "object", "properties": {}},
     },
     {
+        "name": "list_installed_apps",
+        "description": "Lists the exact names of every installed application on the user's Mac, one per line, "
+        "whether or not they are running. Use this to find the right name before open_app",
+        "input_schema": {"type": "object", "properties": {}},
+    },
+    {
         "name": "speak",
         "description": "Say text out loud through the Mac's speakers.",
         "input_schema": {
@@ -69,9 +87,9 @@ FUNCTIONS = {
     "quit_app": quit_app,
     "list_open_apps": list_open_apps,
     "describe_tabs": describe_tabs,
+    "list_installed_apps": list_installed_apps,
     "speak": speak,
 }
-
 
 def check_registry() -> None:
     """Print any tool that's in one place but not the other."""
@@ -79,7 +97,6 @@ def check_registry() -> None:
     function_names = set(FUNCTIONS)
     print("In schemas but no function:", schema_names - function_names or "none")
     print("In functions but no schema:", function_names - schema_names or "none")
-
 
 if __name__ == "__main__":
     check_registry()

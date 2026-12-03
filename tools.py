@@ -1,4 +1,5 @@
 import subprocess
+import os
 
 # --- HELPERS ---
 # Runs a command and returns (returncode, stdout, stderr), with stdout/stderr stripped.
@@ -138,10 +139,27 @@ end run
 def list_open_apps() -> str:
     returncode, stdout, stderr = run_applescript(LIST_OPEN_APPS_SCRIPT)
     if returncode != 0:
-        return f"Failed to list apps: {describe_failure(stderr, returncode)}"
+        return f"Failed to list open apps: {describe_failure(stderr, returncode)}"
     apps = [app.strip() for app in stdout.strip().split(',')]
 
     return "\n".join(apps)
+
+APP_FOLDERS = [
+    "/Applications",
+    "/System/Applications",
+    os.path.expanduser("~/Applications")
+]
+def list_installed_apps() -> str:
+    names = set()
+    for folder in APP_FOLDERS:
+        for _path, dirnames, _filenames in os.walk(folder):
+            for name in dirnames:
+                if name.endswith(".app"):
+                    names.add(name.removesuffix(".app"))
+            dirnames[:] = [name for name in dirnames if not name.endswith(".app")]
+    if not names:
+        return "No installed applications found."
+    return "\n".join(sorted(names, key=str.lower))
 
 # TTS. (Mac AI? TTS? Can explore later) 
 def speak(speech: str) -> str:
