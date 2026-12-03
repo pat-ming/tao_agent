@@ -85,6 +85,8 @@ def check_registry() -> None:
     function_names = set(FUNCTIONS)
     print("In schemas but no function:", schema_names - function_names or "none")
     print("In functions but no schema:", function_names - schema_names or "none")
+    if len(TOOL_SCHEMAS) != len(schema_names):
+        print("There are duplicates.")
 
 if __name__ == "__main__":
     check_registry()
