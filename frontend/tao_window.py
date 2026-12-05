@@ -13,6 +13,7 @@ Tao's states (animation names come from the sprite sheet):
   talking   -> quack_down  (for a moment whenever Tao says something)
 """
 import json
+import math
 import queue
 import random
 import signal
@@ -24,6 +25,7 @@ from pathlib import Path
 from PIL import Image
 
 from core.loop import run_agent
+from registry import describe_call   # the approval text, shared with the terminal UI
 
 # The sprite sheet (PNG + JSON) is made by sprite.py: rerun it after editing the art.
 # Swapping in a different character only means changing SHEET.
@@ -39,33 +41,19 @@ CONTROL_KEY = 0x0004                    # Tk's modifier bit for Ctrl in event.st
 CLICK_SLACK = 2                        # sprite pixels around Tao that still count as clicking him
 WANDER_EVERY = (20, 45)                 # when idle, take a stroll every 20-45 seconds...
 WANDER_DIST = (60, 220)                 # ...of this many pixels, left or right
+FLY_CHECK_EVERY = 4                     # when idle, every 4 seconds roll the dice...
+FLY_CHANCE = 0.12                       # ...and with this chance (about once every half minute) fly somewhere
+FLY_MARGIN = 90                         # land at least this far from the screen edges (clears the Dock)
+FLY_MIN_DIST = 450                      # a flight shorter than this isn't worth it
+FLY_SPEED = 120                         # average px per second, so long flights take longer...
+FLY_TIME = (4.5, 10.0)                   # ...but never shorter or longer than this many seconds
+FLY_BOB = 5                             # px of up-and-down wing-beat bob in mid-flight
+FLY_FPS = 60                            # flight moves on its own 60 fps timer, smoother than the sprite's frames
 QUACK_SECONDS = 1.2
 BUBBLE_MAX_CHARS = 280
 
 INK, PAPER, ACCENT = "#2a2b4a", "#fffdf6", "#ffcb45"
 FONT = ("Helvetica", 13)
-
-# How a tool call reads in the approval bubble. Unknown tools fall back to name(args).
-FRIENDLY = {
-    "open_app": "open {app}",
-    "quit_app": "quit {app}",
-    "open_url": "open {url}",
-    "speak": 'say "{speech}"',
-    "list_open_apps": "look at your open apps",
-    "list_installed_apps": "look at your installed apps",
-    "describe_tabs": "look at your Chrome tabs",
-    "close_tabs": lambda tab_ids: f"close {len(tab_ids)} Chrome tab{'' if len(tab_ids) == 1 else 's'}",
-}
-
-
-def describe_call(name: str, inputs: dict) -> str:
-    try:
-        friendly = FRIENDLY[name]
-        return friendly(**inputs) if callable(friendly) else friendly.format(**inputs)
-    except (KeyError, IndexError, TypeError):
-        args = ", ".join(f"{k}={v!r}" for k, v in inputs.items())
-        return f"{name}({args})"
-
 
 def frame_to_runs(frame: Image.Image) -> list[tuple[int, int, int, str]]:
     """Turn a sprite frame into horizontal runs of same-colored pixels: (x0, x1, y, "#rrggbb").
@@ -166,6 +154,7 @@ class TaoWindow:
         self.quack_until = 0.0
         self.direction = 1
         self.wander_to = None                       # x Tao is strolling to, when idle-wandering
+        self.flight = None                          # the current flight's path and timing, while flying
         self.current_runs = []                      # the frame on screen right now (for clicks)
         self.face_side_until = 0.0
         self.drag = None
@@ -200,6 +189,7 @@ class TaoWindow:
         self.tick()
         self.poll()
         self.schedule_wander()
+        self.schedule_flight()
         self.root.mainloop()
 
     def quit(self) -> None:
@@ -353,6 +343,8 @@ class TaoWindow:
         side = "right" if self.direction > 0 else "left"
         if now < self.quack_until:
             return "quack_down"
+        if self.flight is not None:
+            return f"fly_{side}"
         if self.state == "thinking" or self.wander_to is not None:
             return f"walk_{side}"
         if self.state == "working":
@@ -383,8 +375,7 @@ class TaoWindow:
     def maybe_wander(self) -> None:
         """Every so often, if nothing is going on, take a short walk left or right."""
         self.schedule_wander()
-        if (self.busy or self.state != "idle" or self.drag is not None
-                or self.ask_open or self.wander_to is not None):
+        if not self.is_free():
             return
         max_x = self.root.winfo_screenwidth() - SPRITE_PX
         dist = random.randint(*WANDER_DIST)
@@ -392,6 +383,11 @@ class TaoWindow:
         if not 0 <= self.x + self.direction * dist <= max_x:   # would walk off screen: go the other way
             self.direction *= -1
         self.wander_to = min(max(self.x + self.direction * dist, 0), max_x)
+
+    def is_free(self) -> bool:
+        """Nothing going on: no request, no drag, Ask box closed, not already strolling or flying."""
+        return not (self.busy or self.state != "idle" or self.drag is not None or self.ask_open
+                    or self.wander_to is not None or self.flight is not None)
 
     def wander_step(self) -> None:
         step = min(WALK_STEP, abs(self.wander_to - self.x))
@@ -404,6 +400,85 @@ class TaoWindow:
     def stop_wandering(self) -> None:
         self.wander_to = None
         self.home_x = self.x                        # pacing while thinking centers on the new spot
+
+    # ---------- flying (when idle) ----------
+    def schedule_flight(self) -> None:
+        self.root.after(FLY_CHECK_EVERY * 1000, self.maybe_fly)
+
+    def maybe_fly(self) -> None:
+        """Every few seconds, with a small chance, fly to a random spot on the screen.
+        Not while a speech bubble is up: a bubble you're reading shouldn't fly away."""
+        self.schedule_flight()
+        if not self.is_free() or self.bubble_spec is not None or random.random() > FLY_CHANCE:
+            return
+        target = self.pick_landing()
+        if target is not None:
+            self.start_flight(*target)
+
+    def pick_landing(self) -> tuple[int, int] | None:
+        """A random spot at least FLY_MARGIN from every edge and FLY_MIN_DIST away from here."""
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        left, right = FLY_MARGIN, sw - SPRITE_PX - FLY_MARGIN
+        top, bottom = SCREEN_TOP + FLY_MARGIN, sh - SPRITE_PX - FLY_MARGIN
+        if right <= left or bottom <= top:
+            return None                              # screen too small for the margins
+        for _ in range(30):                          # several tries to find one far enough away
+            x, y = random.randint(left, right), random.randint(top, bottom)
+            if math.hypot(x - self.x, y - self.y) >= FLY_MIN_DIST:
+                return x, y
+        return None
+
+    def start_flight(self, x1: int, y1: int) -> None:
+        """Plan the path, then let fly_step move along it.
+
+        The path is a quadratic Bezier curve: it starts at Tao, ends at the landing spot, and is
+        pulled toward a third "control" point it never actually touches. Putting that point beside
+        the straight line (and a bit higher) bends the path into an arc, like a bird swooping
+        rather than a cursor sliding."""
+        x0, y0 = self.x, self.y
+        dist = math.hypot(x1 - x0, y1 - y0)
+        # A unit vector at right angles to the straight line, to push the control point sideways.
+        px, py = -(y1 - y0) / dist, (x1 - x0) / dist
+        bend = random.uniform(0.15, 0.3) * dist * random.choice((-1, 1))
+        cx = (x0 + x1) / 2 + px * bend
+        cy = (y0 + y1) / 2 + py * bend - 0.15 * dist   # minus = up: climb, then glide down to land
+        # The curve never leaves the triangle of its three points, so keeping the control point
+        # on screen keeps the whole flight on screen.
+        cx = min(max(cx, 0), self.root.winfo_screenwidth() - SPRITE_PX)
+        cy = min(max(cy, SCREEN_TOP), self.root.winfo_screenheight() - SPRITE_PX)
+        duration = min(max(dist / FLY_SPEED, FLY_TIME[0]), FLY_TIME[1])
+        self.direction = 1 if x1 >= x0 else -1          # face the way he's going
+        self.flight = {"start": time.monotonic(), "duration": duration,
+                       "path": ((x0, y0), (cx, cy), (x1, y1)), "beats": round(duration * 2.5)}
+        self.fly_step()
+
+    def fly_step(self) -> None:
+        f = self.flight
+        if f is None:                                    # grabbed mid-flight: on_press cancelled it
+            return
+        # t: how much of the flight's TIME has passed, 0 -> 1.
+        t = min(1.0, (time.monotonic() - f["start"]) / f["duration"])
+        # s: how far along the PATH he should be. Smootherstep, 6t^5 - 15t^4 + 10t^3, starts and
+        # ends with zero speed AND zero acceleration: he eases off, cruises, and glides in to land.
+        # (Plain t would start and stop dead; 3t^2 - 2t^3 still jerks at the ends.)
+        s = t * t * t * (t * (6 * t - 15) + 10)
+        (x0, y0), (cx, cy), (x1, y1) = f["path"]
+        # Point s of the way along the Bezier curve.
+        x = (1 - s) ** 2 * x0 + 2 * (1 - s) * s * cx + s ** 2 * x1
+        y = (1 - s) ** 2 * y0 + 2 * (1 - s) * s * cy + s ** 2 * y1
+        # Wing-beat bob: a few up-and-down waves, faded to nothing at takeoff and landing by sin(pi*t).
+        y += FLY_BOB * math.sin(2 * math.pi * f["beats"] * t) * math.sin(math.pi * t)
+        self.x, self.y = round(x), max(SCREEN_TOP, round(y))
+        self.move_window()
+        if t < 1.0:
+            self.root.after(1000 // FLY_FPS, self.fly_step)
+        else:
+            self.land()
+
+    def land(self) -> None:
+        self.flight = None
+        self.home_x = self.x                             # pacing while thinking centers on the new spot
+        self.face_side_until = time.monotonic() + 2.5    # look the way he flew for a moment
 
     def draw_sprite(self, runs) -> None:
         c = self.canvas
@@ -445,6 +520,8 @@ class TaoWindow:
         if self.on_sprite(event.x_root, event.y_root):
             if self.wander_to is not None:          # grabbed mid-stroll: stop where he is
                 self.stop_wandering()
+            if self.flight is not None:             # caught mid-flight: same
+                self.land()
             self.drag = (event.x_root, event.y_root, self.x, self.y, False)
 
     def on_drag(self, event) -> None:

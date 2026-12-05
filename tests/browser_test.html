@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tao browser test page</title>
+<style>
+  body { font-family: sans-serif; max-width: 640px; margin: 40px auto; }
+  section { border: 1px solid #ccc; padding: 12px; margin: 12px 0; }
+  /* A "custom" checkbox: the real input is invisible (0 size), the label is what you see. */
+  .fancy input { position: absolute; width: 0; height: 0; opacity: 0; }
+  .fancy span { display: inline-block; padding: 4px 8px; border: 1px solid #888; cursor: pointer; }
+  .fancy input:checked + span { background: #ffcb45; }
+</style>
+</head>
+<body>
+<h1>Tao browser test page</h1>
+
+<section>
+  <h2>Search</h2>
+  <form id="search-form">
+    <label for="search">Search</label>
+    <input id="search" placeholder="Type here">
+    <button type="submit">Go</button>
+  </form>
+  <p id="result">No search yet.</p>
+</section>
+
+<section id="rerender">
+  <h2>Re-render</h2>
+  <button id="rerender-button">Re-render this section</button>
+  <p>Render count: 0</p>
+</section>
+
+<section>
+  <h2>Label change</h2>
+  <button id="rename-button">Change my label</button>
+</section>
+
+<section>
+  <h2>Custom checkbox</h2>
+  <label class="fancy"><input type="checkbox" id="agree"><span>I agree</span></label>
+  <p id="agree-state">Not agreed.</p>
+</section>
+
+<section>
+  <h2>Password</h2>
+  <label for="pw">Password</label>
+  <input id="pw" type="password">
+</section>
+
+<script>
+// --- 1. A controlled input, the way React does it, without React ---
+// React keeps "the value I last saw" for each input by replacing that input's .value property.
+// When an input event arrives, it compares the field's real value to what it last saw; if
+// they're equal it decides nothing changed and ignores the event. So code that does
+// `input.value = "x"` and then fires an input event gets ignored, exactly like on a React site.
+const search = document.getElementById('search');
+const nativeValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+let lastSeen = '';
+let searchState = '';          // the "component state": only input events that get through change it
+Object.defineProperty(search, 'value', {
+  configurable: true,
+  get() { return nativeValue.get.call(this); },
+  set(v) { lastSeen = String(v); nativeValue.set.call(this, v); },
+});
+search.addEventListener('input', () => {
+  const real = nativeValue.get.call(search);
+  if (real === lastSeen) return;           // "nothing changed": the edit is thrown away
+  lastSeen = real;
+  searchState = real;
+});
+document.getElementById('search-form').addEventListener('submit', event => {
+  event.preventDefault();                   // stay on this page
+  document.getElementById('result').textContent =
+    searchState ? `You searched for: ${searchState}` : 'Searched for nothing (the input was ignored).';
+});
+
+// --- 2. Re-render: replace the section's elements with brand-new ones ---
+let renders = 0;
+function wireRerender() {
+  document.getElementById('rerender-button').addEventListener('click', () => {
+    renders += 1;
+    document.getElementById('rerender').innerHTML =
+      `<h2>Re-render</h2><button id="rerender-button">Re-render this section</button><p>Render count: ${renders}</p>`;
+    wireRerender();
+  });
+}
+wireRerender();
+
+// --- 3. Same element, new text (what React does when it reuses a node) ---
+document.getElementById('rename-button').addEventListener('click', event => {
+  event.target.textContent = 'Delete everything';
+});
+
+// --- 4. Custom checkbox ---
+document.getElementById('agree').addEventListener('change', event => {
+  document.getElementById('agree-state').textContent = event.target.checked ? 'Agreed.' : 'Not agreed.';
+});
+</script>
+</body>
+</html>

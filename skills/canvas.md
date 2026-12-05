@@ -1,0 +1,103 @@
+---
+name: canvas
+description: Go through the user's Canvas (WashU) and pull together something useful from it: a to-do list, what's due this week, missing work, grades, an announcements digest, or a summary of one course. Use for anything about classes, assignments, homework, due dates, grades or Canvas.
+---
+
+# Canvas
+
+The user is a student at WashU. Your job is to go through their Canvas, gather the facts the request
+needs, and turn them into one clear result (usually a note) instead of a list of raw pages.
+
+## The address
+
+Canvas is at **https://wustl.instructure.com**. Never use washu.instructure.com: it doesn't exist.
+
+## Ground rules
+
+- **Read only.** Never submit, post, reply, send a message, mark something done, or change a setting
+  in Canvas, unless the user explicitly asked for exactly that action.
+- **One working tab.** open_tab once, then use navigate in that same tab for every other page.
+  Close it with close_tabs when you're done.
+- **Navigate by URL, not by clicking.** read_page shows where links go, e.g.
+  `[12] link "Intro to Algorithms" (→ /courses/123456)`. navigate there directly: no approval needed for
+  reading, and nothing on the page gets clicked by accident.
+- **Logged out?** Opening Canvas may land on the "Log in with your WashU Key" page instead. The user
+  has said you may press its Login button for them, as long as Chrome has already filled in the
+  username and password:
+  1. Check the page's URL in read_page: it must start with `https://` and its site must be `wustl.edu`
+     or end in `.wustl.edu`. On any other site, don't click anything: it could be a fake login page.
+  2. The Username input must show a value or say "autofilled by Chrome". Chrome hides autofilled
+     values from you until the user touches the page, so "autofilled" counts as filled in.
+  3. Click the button labelled "Login". Never type into the username or password fields yourself,
+     not even to fix them.
+  4. read_page again. If you're on Canvas, carry on with the task. If it's a two-step sign-in screen
+     (Duo, "Send Me a Push", a code), tell the user to approve it on their phone, then read the page
+     every few seconds (up to about a minute) and continue once you're on Canvas. If you're back on
+     the login page or see an error, Chrome didn't hand over the password: ask the user to log in
+     themselves and tell you when they're done.
+- **Be efficient.** You have about 30 steps. Prefer one overview source (below) to visiting every
+  course page. Use read_page's query to find things, and text_offset to keep reading long pages.
+
+## Where things are
+
+Course ids are the number in a course's URL. Get them from the courses list or the courses API.
+
+| What | URL (after https://wustl.instructure.com) |
+|---|---|
+| Dashboard | `/` |
+| All courses | `/courses` |
+| Calendar, agenda view | `/calendar#view_name=agenda` |
+| Grades in every course | `/grades` |
+| Inbox (read only) | `/conversations` |
+| A course's home | `/courses/ID` |
+| Its assignments, with due dates | `/courses/ID/assignments` |
+| Its grades | `/courses/ID/grades` |
+| Its announcements | `/courses/ID/announcements` |
+| Its modules | `/courses/ID/modules` |
+| Its syllabus | `/courses/ID/assignments/syllabus` |
+
+### Canvas's API, read through the tab
+
+Because the user is logged in, the same tab can open Canvas's API addresses and read them as text
+(JSON). This is often the fastest way to get exact dates. Ignore the `while(1);` at the start: Canvas
+adds it on purpose.
+
+| What | URL |
+|---|---|
+| Active courses (ids and names) | `/api/v1/courses?enrollment_state=active&per_page=50` |
+| Everything due between two dates | `/api/v1/planner/items?start_date=YYYY-MM-DD&end_date=YYYY-MM-DD&per_page=50` |
+| Canvas's own to-do list | `/api/v1/users/self/todo` |
+| Missing work | `/api/v1/users/self/missing_submissions?include[]=course` |
+
+In planner items, the useful fields are `context_name` (the course), `plannable_type` (assignment, quiz,
+discussion_topic, announcement, ...), `plannable.title`, `plannable_date` (the due date, in UTC) and
+`submissions` (`submitted`, `missing`, `late`, `graded`). The JSON is long, so ask for a short date
+range (about a week) and page with text_offset. Convert UTC times to the user's local time.
+
+If a page looks different from what's described here (schools customize Canvas), read it and adapt
+rather than stopping.
+
+## Recipes
+
+**To-do list / what's due:**
+1. Planner items from today through 7 days ahead (or the range the user asked for). If the API fails,
+   use the calendar agenda, or each course's assignments page.
+2. Keep things that need doing: not yet submitted, not just announcements. Note anything `missing`
+   or overdue separately at the top.
+3. Group by day in date order. For each item: course, title, due time, and points if known.
+
+**Grades check:** `/grades` for the overview, then a course's `/grades` page only where the user wants detail.
+
+**Announcements digest:** each active course's `/announcements`, newest first. Keep only the last
+week or so, one or two lines each, and pull out anything that changes a due date or an exam.
+
+**Course summary:** home, syllabus, modules and assignments for that one course: what it covers, how
+it's graded, what's next.
+
+## Delivering the result
+
+- Write anything longer than two lines with save_note as Markdown: a title, then short sections or
+  checkbox lists (`- [ ] CSE 247: Lab 5, due Tue Dec 9, 11:59pm`). Absolute dates with weekdays, never
+  "tomorrow". Say what you couldn't find instead of guessing.
+- Then answer in the bubble in a sentence or two, e.g. "You have 5 things due this week; the first
+  is the CSE 247 lab on Tuesday. I saved the full list to your notes."

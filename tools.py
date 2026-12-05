@@ -1,5 +1,8 @@
 import subprocess
 import os
+import re
+from datetime import date
+from pathlib import Path
 
 # --- HELPERS ---
 # Runs a command and returns (returncode, stdout, stderr), with stdout/stderr stripped.
@@ -22,7 +25,14 @@ def run_applescript(script: str, data: list[str] | None = None, timeout: float =
             osa_args.extend(["-e", line])
     if data:
         osa_args.extend(data)
-    return run_subprocess("osascript", osa_args, timeout=timeout)
+    returncode, stdout, stderr = run_subprocess("osascript", osa_args, timeout=timeout)
+    if returncode == 124:
+        # An app that doesn't answer AppleScript at all is almost always stuck behind a dialog,
+        # most often macOS asking "... wants access to control <app>" (it can ask again after a restart).
+        stderr = (f"the app didn't answer within {timeout:g}s. It's probably waiting on a dialog: look for a "
+                  "macOS prompt asking to allow control of the app (click Allow / OK), or a window in the "
+                  "app waiting for an answer, then try again")
+    return returncode, stdout, stderr
 
 TAB_DETAILS_SCRIPT = """
 on run argv
@@ -82,11 +92,12 @@ def list_windows() -> list[str]:
 
 # --- BROWSER THINGS ---
 # opens a url, ex: https://overleaf.com
-def open_url(url: str) -> str:
-    returncode, _, stderr = run_subprocess("open", [url])
+# background=True passes -g to `open`, so the browser doesn't come to the front.
+def open_url(url: str, background: bool = False) -> str:
+    returncode, _, stderr = run_subprocess("open", (["-g"] if background else []) + [url])
     if returncode != 0:
         return f"Failed to open {url}: {describe_failure(stderr, returncode)}"
-    return f"Opened {url}."
+    return f"Opened {url}{' in the background' if background else ''}."
 
 def describe_tabs() -> str:
     try:
@@ -155,11 +166,12 @@ def close_tabs(tab_ids: list[str]) -> str:
 
 # --- APPLICATIONS ---
 # opens an app, ex: Spotify, Lunar Client, etc. 
-def open_app(app: str) -> str:
-    returncode, _, stderr = run_subprocess("open", ["-a", app])
+# background=True passes -g to `open`, so the app doesn't come to the front.
+def open_app(app: str, background: bool = False) -> str:
+    returncode, _, stderr = run_subprocess("open", (["-g"] if background else []) + ["-a", app])
     if returncode != 0:
         return f"Failed to open {app}: {describe_failure(stderr, returncode)}"
-    return f"Opened {app}."
+    return f"Opened {app}{' in the background' if background else ''}."
 
 QUIT_SCRIPT = """
 on run argv
@@ -215,6 +227,25 @@ def speak(speech: str) -> str:
     if returncode != 0:
         return f"Failed to speak: {describe_failure(stderr, returncode)}"
     return "Spoke the text."
+
+# --- NOTES ---
+# Where Tao puts anything too long for the speech bubble (a to-do list, a digest, a summary).
+NOTES_DIR = Path.home() / "Documents" / "Tao Notes"
+
+def save_note(title: str, content: str) -> str:
+    # The title becomes the file name, so keep only letters, numbers, spaces and dashes.
+    safe_title = re.sub(r"\s+", " ", re.sub(r"[^\w\- ]", "", title)).strip()[:60] or "Note"
+    path = NOTES_DIR / f"{date.today():%Y-%m-%d} {safe_title}.md"
+    try:
+        NOTES_DIR.mkdir(parents=True, exist_ok=True)
+        path.write_text(content.rstrip() + "\n")
+    except OSError as e:
+        return f"Failed to save note: {e}"
+    # Open it for the user: in their default app for .md files, or TextEdit (-e) if there is none.
+    returncode, _, _ = run_subprocess("open", [str(path)])
+    if returncode != 0:
+        run_subprocess("open", ["-e", str(path)])
+    return f"Saved and opened {path}."
 
 if __name__ == "__main__":
     pass

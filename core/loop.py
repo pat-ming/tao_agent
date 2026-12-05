@@ -1,9 +1,9 @@
 # core/loop.py
 from core.dispatch import dispatch
-from registry import TOOL_SCHEMAS
+from registry import TOOL_SCHEMAS, LOOK_TOOLS, describe_call
 
-MAX_STEPS = 10              # safety + cost cap: never loop forever
-ASK_BEFORE_RUNNING = True   # ask you y/n before every tool
+MAX_STEPS = 30              # safety + cost cap: never loop forever (browser tasks take many steps)
+ASK_BEFORE_RUNNING = True   # ask you y/n before every tool that acts (LOOK_TOOLS never ask)
 
 
 class ConsoleUI:
@@ -17,7 +17,7 @@ class ConsoleUI:
             print(f"  [{kind}] {text}")
 
     def confirm(self, name: str, inputs: dict) -> bool:
-        return input("  run it? [y/n] ").strip().lower() == "y"
+        return input(f"  Can I {describe_call(name, inputs)}? [y/n] ").strip().lower() == "y"
 
 
 def run_agent(user_text: str, history: list[dict], model, ui=None) -> None:
@@ -45,8 +45,9 @@ def run_agent(user_text: str, history: list[dict], model, ui=None) -> None:
         for block in reply["content"]:
             if block["type"] != "tool_use":
                 continue
-            emit("wants", f"{block['name']}({block['input']})")
-            if ASK_BEFORE_RUNNING and not ui.confirm(block["name"], block["input"]):
+            emit("wants", f"step {step}/{MAX_STEPS}: {block['name']}({block['input']})")
+            needs_ok = ASK_BEFORE_RUNNING and block["name"] not in LOOK_TOOLS
+            if needs_ok and not ui.confirm(block["name"], block["input"]):
                 output = "The user declined to run this tool."
             else:
                 emit("running", block["name"])
