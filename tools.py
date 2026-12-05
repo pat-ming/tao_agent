@@ -105,6 +105,54 @@ def describe_tabs() -> str:
     except RuntimeError as e:
         return f"There was a RuntimeError. Failed to describe tabs: {e}"
 
+# Tab ids are unique across all Chrome windows, so each id is looked up in every window.
+# Returns the ids that were actually closed, one per line.
+CLOSE_TABS_SCRIPT = """
+on run argv
+    set closed to ""
+    tell application "Google Chrome"
+        repeat with tid in argv
+            set tidNum to (tid as integer)
+            repeat with w in windows
+                set matches to (tabs of w whose id is tidNum)
+                if (count of matches) > 0 then
+                    close (item 1 of matches)
+                    set closed to closed & tid & linefeed
+                    exit repeat
+                end if
+            end repeat
+        end repeat
+    end tell
+    return closed
+end run
+"""
+def close_tabs(tab_ids: list[str]) -> str:
+    if isinstance(tab_ids, (str, int)):
+        tab_ids = [tab_ids]
+    tab_ids = [str(tab_id).strip() for tab_id in tab_ids]
+    if not tab_ids:
+        return "No tab ids given."
+    bad = [tab_id for tab_id in tab_ids if not tab_id.isdigit()]
+    if bad:
+        return f"Invalid tab ids (must be numbers from describe_tabs): {', '.join(bad)}"
+    try:
+        if not is_running("Google Chrome"):
+            return "Google Chrome is not currently open."
+    except RuntimeError as e:
+        return f"Failed to check Chrome: {e}"
+
+    returncode, stdout, stderr = run_applescript(CLOSE_TABS_SCRIPT, tab_ids)
+    if returncode != 0:
+        return f"Failed to close tabs: {describe_failure(stderr, returncode)}"
+    closed = set(stdout.split())
+    missing = [tab_id for tab_id in tab_ids if tab_id not in closed]
+    parts = []
+    if closed:
+        parts.append(f"Closed {len(closed)} tab(s): {', '.join(tab_id for tab_id in tab_ids if tab_id in closed)}.")
+    if missing:
+        parts.append(f"No open tab with id: {', '.join(missing)}.")
+    return " ".join(parts)
+
 # --- APPLICATIONS ---
 # opens an app, ex: Spotify, Lunar Client, etc. 
 def open_app(app: str) -> str:

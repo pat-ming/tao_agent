@@ -17,7 +17,9 @@ Helper functions: (Low-level. Not to be accessed by the Agent)
 AI Functions: (High-level functions which can be used by the Agent)
 - `open_url` opens a url.
 - `describe_tabs` outputs a structured description of windows and which tabs they have.
+- `close_tabs` closes Chrome tabs by id (ids come from `describe_tabs`).
 - `open_app` opens an application.
 - `quit_app` quits an application.
 - `list_open_apps` lists every open app.
+- `list_installed_apps` lists every installed app.
 - `speak` speaks uses Mac TTS.

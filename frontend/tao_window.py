@@ -54,13 +54,15 @@ FRIENDLY = {
     "list_open_apps": "look at your open apps",
     "list_installed_apps": "look at your installed apps",
     "describe_tabs": "look at your Chrome tabs",
+    "close_tabs": lambda tab_ids: f"close {len(tab_ids)} Chrome tab{'' if len(tab_ids) == 1 else 's'}",
 }
 
 
 def describe_call(name: str, inputs: dict) -> str:
     try:
-        return FRIENDLY[name].format(**inputs)
-    except (KeyError, IndexError):
+        friendly = FRIENDLY[name]
+        return friendly(**inputs) if callable(friendly) else friendly.format(**inputs)
+    except (KeyError, IndexError, TypeError):
         args = ", ".join(f"{k}={v!r}" for k, v in inputs.items())
         return f"{name}({args})"
 

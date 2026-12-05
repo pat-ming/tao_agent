@@ -1,5 +1,5 @@
 # registry.py
-from tools import open_url, open_app, quit_app, list_open_apps, describe_tabs, list_installed_apps, speak
+from tools import open_url, open_app, quit_app, list_open_apps, describe_tabs, close_tabs, list_installed_apps, speak
 
 # What the AI sees.
 TOOL_SCHEMAS = [
@@ -50,6 +50,22 @@ TOOL_SCHEMAS = [
         "input_schema": {"type": "object", "properties": {}},
     },
     {
+        "name": "close_tabs",
+        "description": "Close one or more Google Chrome tabs by tab id. Get the ids from describe_tabs first; "
+                       "never guess them. Closing a window's last tab closes that window.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "tab_ids": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Tab ids from describe_tabs, e.g. [\"123456789\"]",
+                },
+            },
+            "required": ["tab_ids"],
+        },
+    },
+    {
         "name": "list_installed_apps",
         "description": "Lists the exact names of every installed application on the user's Mac, one per line, "
         "whether or not they are running. Use this to find the right name before open_app",
@@ -75,6 +91,7 @@ FUNCTIONS = {
     "quit_app": quit_app,
     "list_open_apps": list_open_apps,
     "describe_tabs": describe_tabs,
+    "close_tabs": close_tabs,
     "list_installed_apps": list_installed_apps,
     "speak": speak,
 }
