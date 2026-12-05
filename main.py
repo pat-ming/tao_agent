@@ -1,5 +1,5 @@
 # main.py
-#   python main.py          -> Tao lives on your desktop as a duck
+#   python main.py          -> Tao lives on your desktop as a goose
 #   python main.py --cli    -> plain terminal version
 import sys
 
@@ -30,9 +30,9 @@ def main():
     if "--cli" in sys.argv:
         run_cli(model)
     else:
-        from frontend.duck_window import DuckWindow
-        print("Tao is on your desktop (bottom-right). Click the duck to ask; Ctrl+C here to quit.")
-        DuckWindow(model).run()
+        from frontend.tao_window import TaoWindow
+        print("Tao is on your desktop (bottom-right). Click Tao to ask; Ctrl+C here to quit.")
+        TaoWindow(model).run()
     print("bye")
 
 

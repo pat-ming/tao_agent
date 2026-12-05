@@ -8,7 +8,7 @@ ASK_BEFORE_RUNNING = True   # ask you y/n before every tool
 
 class ConsoleUI:
     """The terminal frontend. Anything with .emit() and .confirm() can be a frontend
-    (see frontend/duck_window.py for the sprite)."""
+    (see frontend/tao_window.py for the sprite)."""
 
     QUIET = {"thinking", "running"}   # state changes only an animated frontend cares about
 

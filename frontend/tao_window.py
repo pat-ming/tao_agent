@@ -1,0 +1,578 @@
+# frontend/tao_window.py
+"""Tao on your desktop: a borderless, always-on-top goose that shows what the agent is doing.
+
+Threads:
+  - main thread: Tk (macOS requires the GUI on the main thread). Draws Tao and the speech bubble.
+  - agent thread: one per request, runs core.loop.run_agent. It never touches Tk directly;
+    it posts events to a queue that the main thread drains every 50 ms.
+
+Tao's states (animation names come from the sprite sheet):
+  idle      -> idle_down   (waiting for you)
+  thinking  -> walk_left/right, pacing back and forth (waiting on Claude)
+  working   -> fly_down    (running a tool)
+  talking   -> quack_down  (for a moment whenever Tao says something)
+"""
+import json
+import queue
+import random
+import signal
+import threading
+import time
+import tkinter as tk
+from pathlib import Path
+
+from PIL import Image
+
+from core.loop import run_agent
+
+# The sprite sheet (PNG + JSON) is made by sprite.py: rerun it after editing the art.
+# Swapping in a different character only means changing SHEET.
+SHEET = Path(__file__).resolve().parent.parent / "out" / "tao_goose_sheet"
+META = json.loads(SHEET.with_suffix(".json").read_text())
+ON_SCREEN_PX = 128                      # how big Tao is on screen
+SCALE = max(1, ON_SCREEN_PX // META["frame_width"])   # 64px frames -> 2x
+SPRITE_PX = META["frame_width"] * SCALE
+BUBBLE_W = 320                          # the speech bubble lives in its own window, this wide
+SCREEN_TOP = 40                         # macOS keeps windows below the menu bar (~33px)
+WALK_STEP, WALK_RANGE = 4, 70           # pacing while thinking: px per frame, max px from home
+CONTROL_KEY = 0x0004                    # Tk's modifier bit for Ctrl in event.state
+CLICK_SLACK = 2                        # sprite pixels around Tao that still count as clicking him
+WANDER_EVERY = (20, 45)                 # when idle, take a stroll every 20-45 seconds...
+WANDER_DIST = (60, 220)                 # ...of this many pixels, left or right
+QUACK_SECONDS = 1.2
+BUBBLE_MAX_CHARS = 280
+
+INK, PAPER, ACCENT = "#2a2b4a", "#fffdf6", "#ffcb45"
+FONT = ("Helvetica", 13)
+
+# How a tool call reads in the approval bubble. Unknown tools fall back to name(args).
+FRIENDLY = {
+    "open_app": "open {app}",
+    "quit_app": "quit {app}",
+    "open_url": "open {url}",
+    "speak": 'say "{speech}"',
+    "list_open_apps": "look at your open apps",
+    "list_installed_apps": "look at your installed apps",
+    "describe_tabs": "look at your Chrome tabs",
+}
+
+
+def describe_call(name: str, inputs: dict) -> str:
+    try:
+        return FRIENDLY[name].format(**inputs)
+    except (KeyError, IndexError):
+        args = ", ".join(f"{k}={v!r}" for k, v in inputs.items())
+        return f"{name}({args})"
+
+
+def frame_to_runs(frame: Image.Image) -> list[tuple[int, int, int, str]]:
+    """Turn a sprite frame into horizontal runs of same-colored pixels: (x0, x1, y, "#rrggbb").
+
+    Why not just show the PNG? Tk 8.6 on macOS doesn't draw images inside a transparent
+    window at all, but plain canvas rectangles work. So each frame is drawn as a few hundred
+    rectangles. Mostly-transparent pixels (ground shadow) are skipped: a canvas can't blend them."""
+    w, h = frame.size
+    px = frame.load()
+    runs = []
+    for y in range(h):
+        x = 0
+        while x < w:
+            r, g, b, a = px[x, y]
+            if a < 200:
+                x += 1
+                continue
+            start = x
+            while x < w and px[x, y] == (r, g, b, a):
+                x += 1
+            runs.append((start, x, y, f"#{r:02x}{g:02x}{b:02x}"))
+    return runs
+
+
+def load_animations() -> dict[str, tuple[list, int]]:
+    """Slice the sprite sheet into frames: {name: (frames, fps)}, each frame a list of runs."""
+    sheet = Image.open(SHEET.with_suffix(".png")).convert("RGBA")
+    w, h = META["frame_width"], META["frame_height"]
+    anims = {}
+    for name, a in META["animations"].items():
+        frames = [frame_to_runs(sheet.crop((col * w, a["row"] * h, (col + 1) * w, (a["row"] + 1) * h)))
+                  for col in range(a["frames"])]
+        anims[name] = (frames, a["fps"])
+    return anims
+
+
+class TaoUI:
+    """The frontend the agent loop talks to (same shape as core.loop.ConsoleUI).
+    Runs on the agent thread, so it only posts events; the window does the drawing."""
+
+    def __init__(self, events: queue.Queue):
+        self.events = events
+
+    def emit(self, kind: str, text: str) -> None:
+        if text and kind not in ("thinking", "running"):
+            print(f"  [{kind}] {text}")          # the terminal keeps a full log
+        self.events.put((kind, text))
+
+    def confirm(self, name: str, inputs: dict) -> bool:
+        answer, done = {"ok": False}, threading.Event()
+        self.events.put(("confirm", (name, inputs, answer, done)))
+        done.wait()                               # block the agent until you click Yes/No
+        return answer["ok"]
+
+
+class TaoWindow:
+    """Two borderless, see-through, always-on-top windows:
+      - the sprite window, exactly the size of Tao (so you can drag it anywhere on screen;
+        macOS won't let a window's top edge go above the menu bar, so a tall window would
+        keep Tao from reaching the top of the screen)
+      - the bubble window, which follows Tao: above it, or below it near the top of the screen
+    """
+
+    def __init__(self, model):
+        self.model = model
+        self.history: list[dict] = []
+        self.events: queue.Queue = queue.Queue()
+        self.ui = TaoUI(self.events)
+        self.busy = False
+
+        root = self.root = make_overlay(tk.Tk())
+        root.title("Tao")
+        self.canvas = tk.Canvas(root, width=SPRITE_PX, height=SPRITE_PX, bg="systemTransparent",
+                                highlightthickness=0)
+        self.canvas.pack()
+
+        self.bubble_win = make_overlay(tk.Toplevel(root))
+        self.bubble = tk.Canvas(self.bubble_win, width=BUBBLE_W, height=10, bg="systemTransparent",
+                                highlightthickness=0)
+        self.bubble.pack()
+        self.bubble_win.withdraw()
+        self.bubble_spec = None                     # (text, buttons, on_answer) while a bubble shows
+        self.bubble_below = False                   # True when it hangs under Tao
+        self.bubble_h = 0
+        self.bubble_timer = None
+        self.thinking_bubble = False
+
+        sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
+        self.x, self.y = sw - SPRITE_PX - 80, sh - SPRITE_PX - 90   # bottom-right, above the Dock
+        self.home_x = self.x
+        self.move_window()
+
+        self.anims = load_animations()
+        # Where the top of Tao's head (hat) is, so the bubble's tail lands just above it.
+        self.head_top = min(y for _, _, y, _ in self.anims["idle_down"][0][0]) * SCALE
+        self.state = "idle"
+        self.anim, self.frame = None, 0
+        self.quack_until = 0.0
+        self.direction = 1
+        self.wander_to = None                       # x Tao is strolling to, when idle-wandering
+        self.current_runs = []                      # the frame on screen right now (for clicks)
+        self.face_side_until = 0.0
+        self.drag = None
+        self.ask_box = None                         # built on first use, then reused
+        self.ask_open = False
+        self.pending_confirm = None                 # (question, on_answer) while waiting on Yes/No
+
+        # Bound on the whole canvas (not the "sprite" tag): the sprite's rectangles are redrawn
+        # every frame, and a drag shouldn't break when the shape under the mouse is replaced.
+        self.canvas.bind("<ButtonPress-1>", self.on_press)
+        self.canvas.bind("<B1-Motion>", self.on_drag)
+        self.canvas.bind("<ButtonRelease-1>", self.on_release)
+        # Right-click (Ctrl+click is handled in on_release). Two macOS Tk quirks shape this:
+        #  - Tk delivers right-clicks to whichever window last had keyboard focus (e.g. the Ask
+        #    box), not the window under the mouse. So listen app-wide and check the position.
+        #  - Open the menu on *release*: opened on press, the menu swallowed the release, Tk
+        #    thought the button was still held, and the next click was silently dropped.
+        for seq in ("<ButtonRelease-2>", "<ButtonRelease-3>"):
+            root.bind_all(seq, self.show_menu)
+
+        self.menu = tk.Menu(root, tearoff=False)
+        self.menu.add_command(label="Ask Tao…", command=self.ask)
+        self.menu.add_command(label="Forget this conversation", command=self.forget)
+        self.menu.add_separator()
+        self.menu.add_command(label="Quit Tao", command=self.quit)
+
+        signal.signal(signal.SIGINT, lambda *_: self.quit())   # Ctrl+C in the terminal
+
+    # ---------- lifecycle ----------
+    def run(self) -> None:
+        self.say("Hi, I'm Tao! Click me to ask for something. Right-click for options.")
+        self.tick()
+        self.poll()
+        self.schedule_wander()
+        self.root.mainloop()
+
+    def quit(self) -> None:
+        self.root.quit()
+
+    # ---------- talking to the agent ----------
+    def ask(self) -> None:
+        """Open the "Ask Tao" box beside Tao.
+
+        Not tkinter's simpledialog: that one is modal (it grabs all input) and opened on top of
+        Tao. On macOS, Tk then sent those clicks to the always-on-top sprite window, the grab
+        threw them away, and neither OK, Cancel nor Tao responded."""
+        if self.busy:
+            self.while_busy("One thing at a time! I'm still on the last one.")
+            return
+        if self.ask_box is None:
+            self.build_ask_box()
+        box = self.ask_box
+        if not self.ask_open:
+            self.ask_entry.delete(0, "end")
+            # Put it to the left of Tao (or the right, at the screen edge), never on top of it.
+            bw, bh = box.winfo_reqwidth(), box.winfo_reqheight()
+            bx = self.x - bw - 10 if self.x - bw - 10 > 0 else self.x + SPRITE_PX + 10
+            by = max(SCREEN_TOP, self.y + SPRITE_PX - bh)
+            box.geometry(f"+{bx}+{by}")
+            box.deiconify()
+            box.wm_attributes("-topmost", True)     # lost while hidden; see show_bubble
+            self.ask_open = True
+        box.lift()
+        box.focus_force()
+        self.ask_entry.focus_set()                  # so typing goes into the box
+
+    def build_ask_box(self) -> None:
+        """Made once and then hidden/shown, never destroyed. Tk on macOS sends right-clicks to
+        the window that last had keyboard focus; if that window is destroyed, right-clicks on
+        Tao go nowhere until you click something else."""
+        box = self.ask_box = tk.Toplevel(self.root)
+        box.withdraw()
+        box.title("Ask Tao")
+        box.resizable(False, False)
+        body = tk.Frame(box, padx=14, pady=12)
+        body.pack()
+        tk.Label(body, text="What should I do?").pack(anchor="w")
+        entry = self.ask_entry = tk.Entry(body, width=38)
+        entry.pack(pady=(4, 10))
+        buttons = tk.Frame(body)
+        buttons.pack(anchor="e")
+
+        def submit(_event=None):
+            text = entry.get().strip()
+            self.close_ask()
+            if text:
+                self.start_request(text)
+
+        tk.Button(buttons, text="Cancel", command=self.close_ask).pack(side="right")
+        tk.Button(buttons, text="Ask", default="active", command=submit).pack(side="right", padx=(0, 6))
+        entry.bind("<Return>", submit)
+        box.bind("<Escape>", lambda _e: self.close_ask())
+        box.protocol("WM_DELETE_WINDOW", self.close_ask)
+        box.update_idletasks()
+
+    def close_ask(self) -> None:
+        if self.ask_open:
+            self.ask_box.withdraw()
+            self.ask_open = False
+
+    def start_request(self, text: str) -> None:
+        if self.busy:
+            return
+        print(f"\nyou> {text}")
+        if self.wander_to is not None:
+            self.stop_wandering()
+        self.busy = True
+        threading.Thread(target=self.work, args=(text,), daemon=True).start()
+
+    def work(self, text: str) -> None:
+        """Agent thread."""
+        try:
+            run_agent(text, self.history, self.model, ui=self.ui)
+        except Exception as e:
+            self.ui.emit("tao", f"Oops, something broke: {type(e).__name__}: {e}")
+        finally:
+            self.events.put(("done", None))
+
+    def forget(self) -> None:
+        if self.busy:
+            self.while_busy("Let me finish this first.")
+            return
+        self.history.clear()
+        self.say("Fresh start!")
+
+    def poll(self) -> None:
+        """Drain events from the agent thread (main thread, every 50 ms)."""
+        try:
+            while True:
+                kind, payload = self.events.get_nowait()
+                self.handle(kind, payload)
+        except queue.Empty:
+            pass
+        self.root.after(50, self.poll)
+
+    def handle(self, kind: str, payload) -> None:
+        if kind == "thinking":
+            self.state = "thinking"
+            if self.bubble_spec is None:
+                self.show_bubble("…", seconds=None)
+                self.thinking_bubble = True
+        elif kind == "running":
+            self.state = "working"
+            if payload == "speak":
+                self.quack_until = time.monotonic() + 3
+        elif kind in ("tao", "stopped"):
+            self.say(payload)
+        elif kind == "confirm":
+            name, inputs, answer, done = payload
+            self.state = "idle"
+
+            def on_answer(ok):
+                self.pending_confirm = None
+                answer.update(ok=ok)
+                done.set()                          # wakes the agent thread
+
+            self.pending_confirm = (f"Can I {describe_call(name, inputs)}?", on_answer)
+            self.show_confirm()
+        elif kind == "done":
+            self.busy = False
+            self.state = "idle"
+            if self.thinking_bubble:
+                self.clear_bubble()
+        # "wants" and "result" are only logged in the terminal.
+
+    def show_confirm(self) -> None:
+        text, on_answer = self.pending_confirm
+        self.show_bubble(text, buttons=(("Yes", True), ("No", False)), on_answer=on_answer)
+
+    def while_busy(self, message: str) -> None:
+        """You clicked something while Tao is working. If it's waiting on your Yes/No,
+        bring that question back (the agent is stuck until you answer); else just say so."""
+        if self.pending_confirm is not None:
+            self.show_confirm()
+        else:
+            self.say(message)
+
+    def say(self, text: str) -> None:
+        self.quack_until = time.monotonic() + QUACK_SECONDS
+        self.show_bubble(text, seconds=min(15, max(4, 3 + len(text) / 15)))
+
+    # ---------- animation ----------
+    def current_anim(self) -> str:
+        now = time.monotonic()
+        side = "right" if self.direction > 0 else "left"
+        if now < self.quack_until:
+            return "quack_down"
+        if self.state == "thinking" or self.wander_to is not None:
+            return f"walk_{side}"
+        if self.state == "working":
+            return "fly_down"
+        if now < self.face_side_until:              # just finished a stroll: look that way a moment
+            return f"idle_{side}"
+        return "idle_down"
+
+    def tick(self) -> None:
+        name = self.current_anim()
+        if name != self.anim:
+            self.anim, self.frame = name, 0
+        frames, fps = self.anims[name]
+        self.draw_sprite(frames[self.frame % len(frames)])
+        delay = 1000 // fps
+        self.frame += 1
+        if name.startswith("walk") and self.drag is None:
+            if self.wander_to is not None:
+                self.wander_step()
+            else:
+                self.pace()
+        self.root.after(delay, self.tick)
+
+    # ---------- wandering (when idle) ----------
+    def schedule_wander(self) -> None:
+        self.root.after(int(random.uniform(*WANDER_EVERY) * 1000), self.maybe_wander)
+
+    def maybe_wander(self) -> None:
+        """Every so often, if nothing is going on, take a short walk left or right."""
+        self.schedule_wander()
+        if (self.busy or self.state != "idle" or self.drag is not None
+                or self.ask_open or self.wander_to is not None):
+            return
+        max_x = self.root.winfo_screenwidth() - SPRITE_PX
+        dist = random.randint(*WANDER_DIST)
+        self.direction = random.choice((-1, 1))
+        if not 0 <= self.x + self.direction * dist <= max_x:   # would walk off screen: go the other way
+            self.direction *= -1
+        self.wander_to = min(max(self.x + self.direction * dist, 0), max_x)
+
+    def wander_step(self) -> None:
+        step = min(WALK_STEP, abs(self.wander_to - self.x))
+        self.x += self.direction * step
+        self.move_window()
+        if self.x == self.wander_to:
+            self.stop_wandering()
+            self.face_side_until = time.monotonic() + 2.5
+
+    def stop_wandering(self) -> None:
+        self.wander_to = None
+        self.home_x = self.x                        # pacing while thinking centers on the new spot
+
+    def draw_sprite(self, runs) -> None:
+        c = self.canvas
+        c.delete("sprite")
+        for x0, x1, y, color in runs:
+            c.create_rectangle(x0 * SCALE, y * SCALE, x1 * SCALE, (y + 1) * SCALE,
+                               fill=color, width=0, tags="sprite")
+        self.current_runs = runs
+
+    def on_sprite(self, x_root: int, y_root: int) -> bool:
+        """Is the mouse on Tao? Checked against the frame's own pixels, with a little slack so
+        his thin neck, hat and pipe are easy to hit.
+
+        Not canvas.find_overlapping: a click landing exactly on the edge between two
+        rectangles counts as hitting neither, and at 2x zoom there's an edge every other
+        pixel, so about half of all clicks were silently ignored."""
+        px = (x_root - self.root.winfo_rootx()) // SCALE
+        py = (y_root - self.root.winfo_rooty()) // SCALE
+        slack = CLICK_SLACK
+        return any(abs(y - py) <= slack and x0 - slack <= px < x1 + slack
+                   for x0, x1, y, _ in self.current_runs)
+
+    def pace(self) -> None:
+        if abs(self.x + self.direction * WALK_STEP - self.home_x) > WALK_RANGE:
+            self.direction *= -1
+        self.x += self.direction * WALK_STEP
+        self.move_window()
+
+    def move_window(self) -> None:
+        self.root.geometry(f"{SPRITE_PX}x{SPRITE_PX}+{self.x}+{self.y}")
+        if self.bubble_spec is not None:
+            if self.needs_bubble_below() != self.bubble_below:
+                self.render_bubble()                # flip it to the other side of Tao
+            else:
+                self.place_bubble()
+
+    # ---------- mouse ----------
+    def on_press(self, event) -> None:
+        if self.on_sprite(event.x_root, event.y_root):
+            if self.wander_to is not None:          # grabbed mid-stroll: stop where he is
+                self.stop_wandering()
+            self.drag = (event.x_root, event.y_root, self.x, self.y, False)
+
+    def on_drag(self, event) -> None:
+        if self.drag is None:
+            return
+        sx, sy, wx, wy, moved = self.drag
+        dx, dy = event.x_root - sx, event.y_root - sy
+        if moved or abs(dx) + abs(dy) > 4:
+            self.drag = (sx, sy, wx, wy, True)
+            self.x, self.y = wx + dx, max(SCREEN_TOP, wy + dy)
+            self.home_x = self.x
+            self.move_window()
+
+    def on_release(self, event) -> None:
+        if self.drag is None:
+            return
+        moved = self.drag[4]
+        self.drag = None
+        if moved:
+            return
+        if event.state & CONTROL_KEY:               # Ctrl+click = right-click on a Mac
+            self.show_menu(event)
+        else:
+            self.ask()
+
+    def show_menu(self, event) -> None:
+        if self.on_sprite(event.x_root, event.y_root):
+            x, y = event.x_root, event.y_root
+            # after(): let this release event finish before the menu takes over the mouse.
+            self.root.after(1, lambda: self.menu.tk_popup(x, y))
+
+    # ---------- speech bubble ----------
+    def show_bubble(self, text: str, seconds: float | None = None,
+                    buttons: tuple = (), on_answer=None) -> None:
+        self.clear_bubble()
+        if len(text) > BUBBLE_MAX_CHARS:
+            text = text[: BUBBLE_MAX_CHARS - 1] + "…"
+        self.bubble_spec = (text, buttons, on_answer)
+        self.render_bubble()
+        self.bubble_win.deiconify()
+        # macOS drops "always on top" when a window is hidden and shown again, so the next app
+        # that comes forward (e.g. Chrome after open_url) would cover the bubble. Set it again.
+        self.bubble_win.wm_attributes("-topmost", True)
+        self.bubble_win.lift()
+        if seconds:
+            self.bubble_timer = self.root.after(int(seconds * 1000), self.clear_bubble)
+
+    def clear_bubble(self) -> None:
+        if self.bubble_timer:
+            self.root.after_cancel(self.bubble_timer)
+            self.bubble_timer = None
+        self.bubble.delete("all")
+        self.bubble_win.withdraw()
+        self.bubble_spec = None
+        self.thinking_bubble = False
+
+    def needs_bubble_below(self) -> bool:
+        return self.y + self.head_top - self.bubble_h < SCREEN_TOP
+
+    def render_bubble(self) -> None:
+        """Draw the bubble for self.bubble_spec, above Tao if it fits, else below."""
+        text, buttons, on_answer = self.bubble_spec
+        c, cx = self.bubble, BUBBLE_W // 2
+        c.delete("all")
+        pad, tail, btn_h = 10, 12, (32 if buttons else 0)
+
+        label = c.create_text(cx, 0, text=text, width=BUBBLE_W - 60, font=FONT, fill=INK,
+                              anchor="n", justify="center", tags="bubble_body")
+        x1, _, x2, text_h = c.bbox(label)
+        if buttons:
+            x1, x2 = min(x1, cx - 70), max(x2, cx + 70)
+        body_h = text_h + 2 * pad + btn_h
+        self.bubble_h = body_h + tail + 4
+        self.bubble_below = self.needs_bubble_below()
+
+        top = 2 + (tail if self.bubble_below else 0)      # body top
+        bottom = top + body_h
+        c.move(label, 0, top + pad)
+        body = self.round_rect(c, x1 - pad, top, x2 + pad, bottom, r=12, fill=PAPER,
+                               outline=INK, width=2, tags="bubble_body")
+        if self.bubble_below:                              # tail points up at Tao
+            c.create_polygon(cx - 8, top + 1, cx + 8, top + 1, cx + 2, top - tail,
+                             fill=PAPER, outline=INK, width=2, tags="bubble_body")
+            c.create_line(cx - 6, top + 1, cx + 7, top + 1, fill=PAPER, width=3)
+        else:                                              # tail points down at Tao
+            c.create_polygon(cx - 8, bottom - 1, cx + 8, bottom - 1, cx + 2, bottom + tail,
+                             fill=PAPER, outline=INK, width=2, tags="bubble_body")
+            c.create_line(cx - 6, bottom - 1, cx + 7, bottom - 1, fill=PAPER, width=3)
+        c.tag_raise(label, body)
+
+        if buttons:
+            def answer(ok):
+                self.clear_bubble()
+                on_answer(ok)
+
+            for i, (word, value) in enumerate(buttons):
+                bx = cx - 62 + i * 66
+                tag = f"btn_{i}"
+                self.round_rect(c, bx, bottom - pad - 26, bx + 58, bottom - pad, r=8,
+                                fill=ACCENT if value else PAPER, outline=INK, width=2, tags=tag)
+                c.create_text(bx + 29, bottom - pad - 13, text=word, font=FONT, fill=INK, tags=tag)
+                c.tag_bind(tag, "<Button-1>", lambda _e, v=value: answer(v))
+        else:
+            c.tag_bind("bubble_body", "<Button-1>", lambda _e: self.clear_bubble())
+
+        c.config(height=self.bubble_h)
+        self.place_bubble()
+
+    def place_bubble(self) -> None:
+        bx = self.x + SPRITE_PX // 2 - BUBBLE_W // 2
+        if self.bubble_below:
+            by = self.y + SPRITE_PX - 2
+        else:
+            by = self.y + self.head_top - self.bubble_h
+        self.bubble_win.geometry(f"{BUBBLE_W}x{self.bubble_h}+{bx}+{by}")
+
+    @staticmethod
+    def round_rect(c, x1, y1, x2, y2, r, **kw):
+        # Each straight-edge point is doubled so smoothing only rounds the corners.
+        pts = [x1 + r, y1, x1 + r, y1, x2 - r, y1, x2 - r, y1, x2, y1,
+               x2, y1 + r, x2, y1 + r, x2, y2 - r, x2, y2 - r, x2, y2,
+               x2 - r, y2, x2 - r, y2, x1 + r, y2, x1 + r, y2, x1, y2,
+               x1, y2 - r, x1, y2 - r, x1, y1 + r, x1, y1 + r, x1, y1]
+        return c.create_polygon(pts, smooth=True, **kw)
+
+
+def make_overlay(win):
+    """Borderless, always-on-top, see-through window (macOS)."""
+    win.overrideredirect(True)
+    win.wm_attributes("-topmost", True)
+    win.wm_attributes("-transparent", True)
+    win.config(bg="systemTransparent")
+    return win
