@@ -1,0 +1,71 @@
+{
+  "frame_width": 32,
+  "frame_height": 32,
+  "animations": {
+    "idle_down": {
+      "row": 0,
+      "frames": 4,
+      "fps": 4
+    },
+    "walk_down": {
+      "row": 1,
+      "frames": 4,
+      "fps": 8
+    },
+    "walk_up": {
+      "row": 2,
+      "frames": 4,
+      "fps": 8
+    },
+    "walk_left": {
+      "row": 3,
+      "frames": 4,
+      "fps": 8
+    },
+    "walk_right": {
+      "row": 4,
+      "frames": 4,
+      "fps": 8
+    },
+    "fly_down": {
+      "row": 5,
+      "frames": 4,
+      "fps": 10
+    },
+    "fly_up": {
+      "row": 6,
+      "frames": 4,
+      "fps": 10
+    },
+    "fly_left": {
+      "row": 7,
+      "frames": 4,
+      "fps": 10
+    },
+    "fly_right": {
+      "row": 8,
+      "frames": 4,
+      "fps": 10
+    },
+    "quack_down": {
+      "row": 9,
+      "frames": 3,
+      "fps": 6
+    },
+    "quack_up": {
+      "row": 10,
+      "frames": 3,
+      "fps": 6
+    },
+    "quack_left": {
+      "row": 11,
+      "frames": 3,
+      "fps": 6
+    },
+    "quack_right": {
+      "row": 12,
+      "frames": 3,
+      "fps": 6
+    }
+  }
+}
