@@ -1,4 +1,67 @@
 # core/model.py
+import anthropic
+
+TAO_SYSTEM_PROMPT = """You are Tao, a small duck who lives on the user's Mac and helps them get things done.
+You act through tools: opening apps and web pages, quitting apps, reading Chrome tabs, and speaking aloud.
+
+How to work:
+- Use the tools to actually do what the user asks; don't just describe what you would do.
+- App names must be exact. If you're not sure of one, check list_installed_apps or list_open_apps first.
+- The user approves each tool call. If they decline one, don't retry it; ask or move on.
+- If a tool returns an error, read it, adjust once, and tell the user plainly if it still fails.
+- When you're finished, reply with one or two short, friendly sentences about what you did.
+- Only use speak when the user asks you to say something out loud, or it clearly fits the request."""
+
+
+class TaoModel:
+    """The real brain: asks Claude what to do next. Same .ask() shape as FakeModel."""
+
+    def __init__(self, model: str = "claude-opus-5-5", effort: str = "medium",
+                 system: str = TAO_SYSTEM_PROMPT):
+        self.client = anthropic.Anthropic()   # reads ANTHROPIC_API_KEY from the env (load_dotenv in main.py)
+        self.model = model
+        self.effort = effort                  # low | medium | high | xhigh | max
+        self.system = system
+
+    def ask(self, messages: list[dict], tools: list[dict]) -> dict:
+        try:
+            response = self.client.beta.messages.create(
+                model=self.model,
+                max_tokens=16000,
+                system=self.system,
+                tools=tools,
+                messages=messages,
+                output_config={"effort": self.effort},
+                cache_control={"type": "ephemeral"},   # cache tools + system + history between steps
+                # If a safety classifier declines, let the API retry on a recommended fallback model.
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+            )
+        except anthropic.AuthenticationError:
+            return _say("I can't reach Claude: the API key was rejected. Check ANTHROPIC_API_KEY in .env.")
+        except anthropic.RateLimitError:
+            return _say("I'm being rate limited right now. Try again in a moment.")
+        except anthropic.APIStatusError as e:
+            return _say(f"Claude API error {e.status_code}: {e.message}")
+        except anthropic.APIConnectionError:
+            return _say("I couldn't connect to Claude. Check your internet connection.")
+
+        # Keep every block exactly as the API sent it (including thinking blocks):
+        # they must go back unchanged in the history on the next call.
+        content = [block.to_dict() for block in response.content]
+
+        if response.stop_reason == "refusal":
+            content.append({"type": "text", "text": "(I can't help with that one.)"})
+        elif response.stop_reason == "max_tokens":
+            content.append({"type": "text", "text": "(I ran out of room mid-answer. Try a smaller request.)"})
+
+        return {"stop_reason": response.stop_reason, "content": content}
+
+
+def _say(text: str) -> dict:
+    """A reply that ends the turn with a message, used when the API call fails."""
+    return {"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}
+
 
 class FakeModel:
     """Pretends to be the AI by reading replies from a script, in order."""

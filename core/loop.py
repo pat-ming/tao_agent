@@ -6,16 +6,28 @@ MAX_STEPS = 10              # safety + cost cap: never loop forever
 ASK_BEFORE_RUNNING = True   # ask you y/n before every tool
 
 
-def emit(kind: str, text: str) -> None:
-    """Everything Tao shows you goes through here. Today: print. Later: the sprite."""
-    print(f"  [{kind}] {text}")
+class ConsoleUI:
+    """The terminal frontend. Anything with .emit() and .confirm() can be a frontend
+    (see frontend/duck_window.py for the sprite)."""
+
+    QUIET = {"thinking", "running"}   # state changes only an animated frontend cares about
+
+    def emit(self, kind: str, text: str) -> None:
+        if kind not in self.QUIET:
+            print(f"  [{kind}] {text}")
+
+    def confirm(self, name: str, inputs: dict) -> bool:
+        return input("  run it? [y/n] ").strip().lower() == "y"
 
 
-def run_agent(user_text: str, history: list[dict], model) -> None:
+def run_agent(user_text: str, history: list[dict], model, ui=None) -> None:
+    ui = ui or ConsoleUI()
+    emit = ui.emit
     history.append({"role": "user", "content": user_text})
 
     for step in range(1, MAX_STEPS + 1):
         # 1. Ask the model what to do next.
+        emit("thinking", "")
         reply = model.ask(history, TOOL_SCHEMAS)
         history.append({"role": "assistant", "content": reply["content"]})
 
@@ -34,9 +46,10 @@ def run_agent(user_text: str, history: list[dict], model) -> None:
             if block["type"] != "tool_use":
                 continue
             emit("wants", f"{block['name']}({block['input']})")
-            if ASK_BEFORE_RUNNING and input("  run it? [y/n] ").strip().lower() != "y":
+            if ASK_BEFORE_RUNNING and not ui.confirm(block["name"], block["input"]):
                 output = "The user declined to run this tool."
             else:
+                emit("running", block["name"])
                 output = dispatch(block)
             emit("result", output)
             results.append({
