@@ -1,0 +1,129 @@
+/* WashU's colors (marcomm.washu.edu/brand-color-palette): WashU Red #ba0c2f leads, on the main buttons.
+   WashU Green #215732 and Dark Green #13322b do links, checkboxes and outlines; the grays are tints of
+   Warm Gray #d7d2cb. Dark mode swaps in Mint and Coral, since the green and dark red are too dark there.
+   The speech bubble's colors are in frontend/tao_window.py. */
+:root {
+  color-scheme: light dark;
+  --ink: #23211f; --soft: #65605a; --page: #ffffff; --side: #f3f1ee; --tint: #e5e1db;
+  --line: #d7d2cb; --accent: #ba0c2f; --on-accent: #ffffff; --outline: #13322b; --bad: #971b2f; --link: #215732;
+  font: 14px/1.55 -apple-system, system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --ink: #f2f0ed; --soft: #b3ada5; --page: #211f1e; --side: #181716; --tint: #35322f;
+    --line: #47433f; --outline: #8a847c; --bad: #ff6d6a; --link: #b5e3d8;
+  }
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; height: 100vh; display: grid; grid-template-columns: 232px minmax(0, 1fr); background: var(--page); color: var(--ink); overflow: hidden; }
+h1 { font-size: 22px; line-height: 1.25; margin: 0 0 8px; }
+h2 { font-size: 13px; margin: 24px 0 6px; }
+.hint { color: var(--soft); margin: 0; }
+
+button { font: inherit; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; padding: 5px 12px; }
+button:hover { background: var(--tint); }
+button:disabled { opacity: .5; }
+button.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+button.primary:hover:not(:disabled) { filter: brightness(.95); }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
+
+/* Sidebar */
+#sidebar { background: var(--side); padding: 14px 10px; display: flex; flex-direction: column; min-height: 0; user-select: none; -webkit-user-select: none; }
+#sidebar h2 { margin: 18px 10px 4px; color: var(--soft); }
+#pages { display: grid; margin-top: 10px; }
+#pages button, .chat .open { border: 0; text-align: left; padding: 6px 10px; }
+#sidebar [aria-current] { background: var(--tint); font-weight: 600; }
+#chats { overflow-y: auto; flex: 1; margin: 0 -4px; padding: 2px 4px; }
+.chat { display: flex; border-radius: 8px; }
+.chat.current { background: var(--tint); }
+.chat .open { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat .remove { border: 0; padding: 0 8px; color: var(--soft); opacity: 0; }
+.chat:hover .remove, .chat .remove:focus-visible, .chat.armed .remove { opacity: 1; }
+.chat.armed .remove { color: var(--bad); }
+
+/* Pages */
+main, .page { min-height: 0; height: 100vh; }
+.page { overflow-y: auto; }
+.column { width: 100%; max-width: 720px; margin: 0 auto; padding: 28px 28px; }
+.fill { height: 100%; display: flex; flex-direction: column; }
+.bar { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+
+/* Chat */
+#chat { display: flex; flex-direction: column; overflow: hidden; }
+#scroll { flex: 1; min-height: 0; overflow-y: auto; }
+#home { padding-top: min(9vh, 72px); padding-bottom: 0; }
+#starters { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 18px; }
+#starters button { text-align: left; padding: 10px 14px; }
+.goose { background-image: var(--sheet); background-repeat: no-repeat; image-rendering: pixelated; animation: frames 1s infinite; flex: none; }
+#home-goose { margin: 0 0 14px -30px; }
+@keyframes frames { from { background-position-x: 0; } to { background-position-x: var(--travel); } }
+@media (prefers-reduced-motion: reduce) { .goose { animation: none; } }
+
+#transcript { display: flex; flex-direction: column; gap: 14px; }
+#transcript:empty { display: none; }
+.you { align-self: flex-end; max-width: 82%; background: var(--tint); border-radius: 12px; padding: 8px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.steps { list-style: none; margin: 0; padding: 0; color: var(--soft); font-size: 13px; }
+.steps li { display: flex; align-items: baseline; gap: 10px; padding: 2px 0; }
+.steps li::before { content: "✓"; width: 14px; flex: none; text-align: center; }
+.steps .running::before { content: "…"; }
+.steps .failed::before, .steps .declined::before, .steps .stopped::before { content: "–"; }
+.steps .label { overflow-wrap: anywhere; }
+.steps .running .label { color: var(--ink); }
+.steps .outcome { flex: none; }
+.steps .failed .outcome { color: var(--bad); }
+.steps button { flex: none; color: var(--ink); padding: 2px 10px; }
+.activity { display: flex; align-items: center; gap: 10px; color: var(--soft); }
+.notice { margin: 0; color: var(--bad); overflow-wrap: anywhere; }
+
+#dock { padding-top: 8px; padding-bottom: 18px; }
+/* The question and the box you type in are drawn like Tao's speech bubble. */
+#confirm, #composer { border: 2px solid var(--outline); border-radius: 12px; background: var(--page); display: flex; align-items: flex-end; gap: 8px; padding: 8px; }
+#confirm { margin-bottom: 10px; align-items: center; }
+#confirm p { flex: 1; margin: 0; padding: 0 6px; font-weight: 600; overflow-wrap: anywhere; max-height: 120px; overflow-y: auto; }
+#composer:focus-within { border-color: var(--link); }
+#input { flex: 1; min-width: 0; font: inherit; color: inherit; background: none; border: 0; outline: 0; resize: none; padding: 5px 6px; max-height: 200px; }
+::placeholder { color: var(--soft); opacity: 1; }
+
+/* Tao's replies and notes */
+.prose { overflow-wrap: anywhere; }
+.prose > :first-child { margin-top: 0; }
+.prose > :last-child { margin-bottom: 0; }
+.prose p, .prose ul, .prose ol, .prose pre, .prose .table, .prose blockquote { margin: 0 0 10px; }
+.prose h2 { font-size: 18px; } .prose h3 { font-size: 16px; } .prose h4, .prose h5 { font-size: 14px; }
+.prose h2, .prose h3, .prose h4, .prose h5 { margin: 18px 0 6px; line-height: 1.3; }
+.prose ul, .prose ol { padding-left: 22px; }
+.prose li > ul, .prose li > ol { margin-bottom: 0; }
+.prose a { color: var(--link); }
+.prose code { font: 12.5px/1.5 ui-monospace, Menlo, monospace; background: var(--side); border-radius: 4px; padding: 1px 4px; }
+.prose pre { background: var(--side); border-radius: 8px; padding: 10px 12px; overflow-x: auto; }
+.prose pre code { padding: 0; background: none; overflow-wrap: normal; }
+.prose blockquote { padding-left: 14px; border-left: 2px solid var(--line); color: var(--soft); }
+.prose hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+.prose .table { overflow-x: auto; }
+.prose table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.prose th, .prose td { text-align: left; padding: 5px 16px 5px 0; border-bottom: 1px solid var(--line); overflow-wrap: normal; }
+.task { list-style: none; margin-left: -22px; }
+.task label { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; }
+.task input { flex: none; margin: 0; position: relative; top: 2px; width: 14px; height: 14px; accent-color: var(--link); }
+.task input:checked + span { color: var(--soft); text-decoration: line-through; }
+
+/* Notes, memory, settings */
+#note-list { margin-top: 18px; }
+#note-list button { width: 100%; display: flex; justify-content: space-between; gap: 16px; text-align: left; border-width: 0 0 1px; border-radius: 0; padding: 10px 6px; }
+#note-list time { color: var(--soft); flex: none; }
+#note-view .bar { margin-bottom: 20px; }
+#memory-text { flex: 1; min-height: 160px; margin: 16px 0 12px; padding: 12px 14px; font: 13px/1.6 ui-monospace, Menlo, monospace; color: inherit; background: none; border: 1px solid var(--line); border-radius: 8px; resize: none; }
+.setting { display: flex; gap: 10px; align-items: baseline; margin-top: 16px; }
+.setting input { flex: none; accent-color: var(--link); }
+.setting .hint { display: block; }
+#skills dt { font-weight: 600; text-transform: capitalize; margin-top: 12px; }
+#skills dd { margin: 0; color: var(--soft); }
+#toast { position: fixed; bottom: 96px; left: calc(50% + 116px); transform: translateX(-50%); max-width: 420px; background: var(--ink); color: var(--page); border-radius: 8px; padding: 8px 14px; }
+
+@media (max-width: 720px) {
+  body { grid-template-columns: 176px minmax(0, 1fr); }
+  .column { padding-left: 18px; padding-right: 18px; }
+  #starters { grid-template-columns: 1fr; }
+  #toast { left: calc(50% + 88px); }
+}

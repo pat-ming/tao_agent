@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<!-- Only our own files run here, and nothing loads from the web: this page can approve Tao's actions.
+     ('unsafe-eval' is for pywebview, which builds its bridge with new Function.) -->
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src file: 'unsafe-eval'; style-src file: 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+<title>Tao</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav id="sidebar" aria-label="Tao">
+  <button id="new-chat" class="primary">New chat</button>
+  <div id="pages">
+    <button data-page="notes">Notes</button>
+    <button data-page="memory">Memory</button>
+    <button data-page="settings">Settings</button>
+  </div>
+  <h2>Chats</h2>
+  <div id="chats"></div>
+</nav>
+
+<main>
+  <section id="chat" class="page">
+    <div id="scroll">
+      <div id="home" class="column">
+        <div class="goose" id="home-goose" aria-hidden="true"></div>
+        <h1>What are we working on?</h1>
+        <div id="starters"></div>
+      </div>
+      <div id="transcript" class="column"></div>
+    </div>
+    <div id="dock" class="column">
+      <div id="confirm" role="alertdialog" aria-labelledby="question" hidden>
+        <p id="question"></p>
+        <button id="no">No</button>
+        <button id="yes" class="primary">Yes</button>
+      </div>
+      <form id="composer">
+        <textarea id="input" rows="1" aria-label="Message Tao" placeholder="Ask Tao anything"></textarea>
+        <button id="stop" type="button" hidden>Stop</button>
+        <button id="send" class="primary">Ask</button>
+      </form>
+    </div>
+  </section>
+
+  <section id="notes" class="page" hidden>
+    <div class="column">
+      <div id="note-list-view">
+        <h1>Notes</h1>
+        <p class="hint">Checklists and summaries Tao saved for you, kept in Documents/Tao Notes.</p>
+        <div id="note-list"></div>
+      </div>
+      <div id="note-view" hidden>
+        <div class="bar"><button id="note-back">All notes</button><button id="note-edit">Open in editor</button></div>
+        <article id="note-body" class="prose"></article>
+      </div>
+    </div>
+  </section>
+
+  <section id="memory" class="page" hidden>
+    <div class="column fill">
+      <h1>Memory</h1>
+      <p class="hint">What Tao has learned about you from your chats. Change or remove anything; new chats use what's here.</p>
+      <textarea id="memory-text" aria-label="What Tao remembers" spellcheck="false"></textarea>
+      <div class="bar"><span id="memory-count" class="hint"></span><button id="memory-save" class="primary" disabled>Save</button></div>
+    </div>
+  </section>
+
+  <section id="settings" class="page" hidden>
+    <div class="column">
+      <h1>Settings</h1>
+      <label class="setting">
+        <input id="ask-first" type="checkbox">
+        <span><strong>Ask before acting</strong>
+        <span class="hint">Tao asks Yes or No before it clicks, types, or opens and closes things. If you turn this off, it comes back on the next time Tao starts.</span></span>
+      </label>
+      <h2>Skills</h2>
+      <p class="hint">Tasks Tao has a guide for.</p>
+      <dl id="skills"></dl>
+    </div>
+  </section>
+</main>
+<div id="toast" role="status" hidden></div>
+<script src="markdown.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

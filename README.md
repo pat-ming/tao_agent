@@ -4,6 +4,37 @@ This will be my personal mac agent! Even if Claude or ChatGPT can do it better, 
 
 Obviously, part of this is vibe coded. I would be stupid not to. But, I want to emphasize I did not let Claude Code completely build end-to-end. I wanted to understand the inner workings of iOS as well as being able to own my agent architecture. We will see how successful this is! (lol)
 
+## Running it
+
+```
+pip install -r requirements.txt
+python main.py
+```
+
+Tao lives on your desktop as a goose. Click it to ask for something; right-click for the menu.
+
+## The Tao window
+
+Right-click Tao → **Open Tao**. The goose is still the default: closing the window leaves it on your desktop,
+and both share one live chat. Ask in the window and the goose gets to work; approve from whichever is closer.
+
+- **Chat:** replies can be long here (tables, code, lists), and every action Tao took is listed. **Stop** stops at the next safe point.
+- **Starters:** what's due, missing work, grades, announcements, explain something, quiz me. Edit `STARTERS` in `frontend/window/app.js`.
+- **Notes:** everything `save_note` saved. Checkboxes can be ticked, and that changes the file.
+- **Memory:** read and edit what Tao has learned about you.
+- **Settings:** turn "Ask before acting" off until Tao restarts, and see its skills.
+
+How it fits together:
+- `core/session.py` owns the chat, the agent thread and the Yes/No question. The sprite and the window both listen to it.
+- `frontend/app_window.py` (Tao's side) starts `frontend/window_process.py` (a native window showing `frontend/window/`).
+  They're two processes because Tk and the web view each need to be a main thread. They talk over pipes, not a
+  localhost server, so websites can't reach Tao.
+- `frontend/window/markdown.js` never turns text into HTML, because a web page Tao quoted must not be able to run code here and click Yes.
+- Chats are saved in `chats/` (gitignored, readable only by you). They include what Tao read on web pages, such as grades. Delete one with the × next to it.
+- `paths.py` decides where chats and memory go: this folder when run from source, `~/Library/Application Support/Tao` in a packaged app.
+
+`python tests/test_session.py` tests the shared parts without using the API.
+
 ## Tools
 
 Helper functions: (Low-level. Not to be accessed by the Agent)
@@ -36,6 +67,7 @@ They're generic on purpose, so a Canvas agent can be built on top later.
 - `navigate` goes to a URL, or back / forward / reload, in a tab, then waits for the page to load.
 - `read_page` returns the title, URL, headings, visible text (3000 characters at a time) and numbered elements like `[4] button "Submit"`.
 - `click`, `type_text` and `press_key` act on the elements from the latest `read_page`.
+- `press_key_for_real` is the fallback for pages that only respond to a real person, such as logins Chrome autofilled. It brings the tab to the front, puts the cursor in an element, and presses the key through macOS (System Events). It refuses if Chrome or that tab isn't in front at the moment of the key press. It needs Accessibility permission (System Settings → Privacy & Security → Accessibility) for the app running Tao.
 
 How it works:
 - Tabs are found by tab id (unique across all Chrome windows) through Chrome's AppleScript dictionary.
@@ -79,3 +111,13 @@ Only the names and descriptions go into Tao's system prompt. When a request matc
 
 - `canvas`: get around WashU's Canvas (wustl.instructure.com) and pull together a to-do list, what's due,
   grades, an announcements digest or a course summary. It only reads Canvas and saves the result with `save_note`.
+
+## Memory (`memory.py`)
+
+Tao keeps a running description of you in `memory/user.md`: who you are, your preferences, habits,
+courses and shortcuts. It's plain Markdown, so you can read it, edit it or delete it any time. It's gitignored.
+
+- **Reading:** the file goes into Tao's system prompt when a chat starts. Things learned during a chat show up in the next one.
+- **Writing:** after each request, a separate Claude call (the "distiller") reads that conversation and rewrites the file, merging, updating and dropping old facts. It runs in the background and never slows Tao down.
+- **Safety:** the distiller sees your messages, Tao's replies and which tools Tao called, but never tool results. A web page can't plant memories.
+- It never stores passwords or other sensitive details. "Forget this conversation" deletes the chat, not the memory.

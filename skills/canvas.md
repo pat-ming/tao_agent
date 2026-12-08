@@ -21,20 +21,24 @@ Canvas is at **https://wustl.instructure.com**. Never use washu.instructure.com:
 - **Navigate by URL, not by clicking.** read_page shows where links go, e.g.
   `[12] link "Intro to Algorithms" (→ /courses/123456)`. navigate there directly: no approval needed for
   reading, and nothing on the page gets clicked by accident.
-- **Logged out?** Opening Canvas may land on the "Log in with your WashU Key" page instead. The user
-  has said you may press its Login button for them, as long as Chrome has already filled in the
-  username and password:
-  1. Check the page's URL in read_page: it must start with `https://` and its site must be `wustl.edu`
-     or end in `.wustl.edu`. On any other site, don't click anything: it could be a fake login page.
-  2. The Username input must show a value or say "autofilled by Chrome". Chrome hides autofilled
-     values from you until the user touches the page, so "autofilled" counts as filled in.
-  3. Click the button labelled "Login". Never type into the username or password fields yourself,
-     not even to fix them.
-  4. read_page again. If you're on Canvas, carry on with the task. If it's a two-step sign-in screen
-     (Duo, "Send Me a Push", a code), tell the user to approve it on their phone, then read the page
-     every few seconds (up to about a minute) and continue once you're on Canvas. If you're back on
-     the login page or see an error, Chrome didn't hand over the password: ask the user to log in
-     themselves and tell you when they're done.
+- **Logged out?** Opening Canvas may land on the "Log in with your WashU Key" page instead. This is
+  the one place where you DO log in for the user: they've asked for it, and Chrome has already
+  filled in their username and password. It's an exception to your usual "never log in for the
+  user" rule, for this page only.
+  1. Don't click Login: Chrome only hands its autofilled details to the page after a REAL key press,
+     so a normal click submits empty fields ("Username is required"). Instead, find the Username
+     input's [number] in read_page (it may say "autofilled by Chrome", or even look empty: Chrome
+     hides autofilled values from you), then call press_key_for_real with key "Enter" and that
+     number. It brings Chrome to the front and presses Return for real, which submits the form.
+     Never type into the username or password fields yourself.
+  2. read_page once. If you're on Canvas, or on a two-step sign-in screen (Duo, "Send Me a Push",
+     a code), carry on: for two-step, tell the user to approve it on their phone, then continue once
+     you're on Canvas.
+  3. If anything else happens (you're still on the login page, there's an error, the key press failed),
+     the login didn't work. Stop the whole task immediately: don't retry and don't try another way.
+     This overrides the general rule to keep trying. The only tool you may still call is close_tabs,
+     to close your working tab if you opened one. Then reply only:
+     "The Canvas login didn't work, so I stopped. Please log in to Canvas in Chrome and ask me again."
 - **Be efficient.** You have about 30 steps. Prefer one overview source (below) to visiting every
   course page. Use read_page's query to find things, and text_offset to keep reading long pages.
 

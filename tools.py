@@ -232,6 +232,9 @@ def speak(speech: str) -> str:
 # Where Tao puts anything too long for the speech bubble (a to-do list, a digest, a summary).
 NOTES_DIR = Path.home() / "Documents" / "Tao Notes"
 
+# The Tao window sets this: a function that returns True if it will show the note itself.
+shows_notes = lambda: False
+
 def save_note(title: str, content: str) -> str:
     # The title becomes the file name, so keep only letters, numbers, spaces and dashes.
     safe_title = re.sub(r"\s+", " ", re.sub(r"[^\w\- ]", "", title)).strip()[:60] or "Note"
@@ -241,6 +244,8 @@ def save_note(title: str, content: str) -> str:
         path.write_text(content.rstrip() + "\n")
     except OSError as e:
         return f"Failed to save note: {e}"
+    if shows_notes():
+        return f"Saved {path}. The user has a button to open it in the Tao window."
     # Open it for the user: in their default app for .md files, or TextEdit (-e) if there is none.
     returncode, _, _ = run_subprocess("open", [str(path)])
     if returncode != 0:

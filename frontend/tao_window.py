@@ -3,8 +3,10 @@
 
 Threads:
   - main thread: Tk (macOS requires the GUI on the main thread). Draws Tao and the speech bubble.
-  - agent thread: one per request, runs core.loop.run_agent. It never touches Tk directly;
-    it posts events to a queue that the main thread drains every 50 ms.
+  - agent thread: one per request, run by core/session.py. It never touches Tk directly:
+    the session's events go into a queue that the main thread drains every 50 ms.
+
+The session is shared with the Tao window (app_window.py), so a request can come from either.
 
 Tao's states (animation names come from the sprite sheet):
   idle      -> idle_down   (waiting for you)
@@ -17,15 +19,14 @@ import math
 import queue
 import random
 import signal
-import threading
 import time
 import tkinter as tk
 from pathlib import Path
 
 from PIL import Image
 
-from core.loop import run_agent
-from registry import describe_call   # the approval text, shared with the terminal UI
+from core.session import Session
+from frontend.app_window import AppWindow
 
 # The sprite sheet (PNG + JSON) is made by sprite.py: rerun it after editing the art.
 # Swapping in a different character only means changing SHEET.
@@ -52,7 +53,8 @@ FLY_FPS = 60                            # flight moves on its own 60 fps timer, 
 QUACK_SECONDS = 1.2
 BUBBLE_MAX_CHARS = 280
 
-INK, PAPER, ACCENT = "#2a2b4a", "#fffdf6", "#ffcb45"
+# WashU Dark Green, white and WashU Red, matching the Tao window (frontend/window/style.css).
+INK, PAPER, ACCENT = "#13322b", "#ffffff", "#ba0c2f"
 FONT = ("Helvetica", 13)
 
 def frame_to_runs(frame: Image.Image) -> list[tuple[int, int, int, str]]:
@@ -90,25 +92,6 @@ def load_animations() -> dict[str, tuple[list, int]]:
     return anims
 
 
-class TaoUI:
-    """The frontend the agent loop talks to (same shape as core.loop.ConsoleUI).
-    Runs on the agent thread, so it only posts events; the window does the drawing."""
-
-    def __init__(self, events: queue.Queue):
-        self.events = events
-
-    def emit(self, kind: str, text: str) -> None:
-        if text and kind not in ("thinking", "running"):
-            print(f"  [{kind}] {text}")          # the terminal keeps a full log
-        self.events.put((kind, text))
-
-    def confirm(self, name: str, inputs: dict) -> bool:
-        answer, done = {"ok": False}, threading.Event()
-        self.events.put(("confirm", (name, inputs, answer, done)))
-        done.wait()                               # block the agent until you click Yes/No
-        return answer["ok"]
-
-
 class TaoWindow:
     """Two borderless, see-through, always-on-top windows:
       - the sprite window, exactly the size of Tao (so you can drag it anywhere on screen;
@@ -118,11 +101,10 @@ class TaoWindow:
     """
 
     def __init__(self, model):
-        self.model = model
-        self.history: list[dict] = []
         self.events: queue.Queue = queue.Queue()
-        self.ui = TaoUI(self.events)
-        self.busy = False
+        self.session = Session(model)
+        self.session.listeners.append(lambda kind, payload: self.events.put((kind, payload)))
+        self.app_window = AppWindow(self.session)
 
         root = self.root = make_overlay(tk.Tk())
         root.title("Tao")
@@ -176,6 +158,7 @@ class TaoWindow:
             root.bind_all(seq, self.show_menu)
 
         self.menu = tk.Menu(root, tearoff=False)
+        self.menu.add_command(label="Open Tao", command=self.app_window.open)
         self.menu.add_command(label="Ask Tao…", command=self.ask)
         self.menu.add_command(label="Forget this conversation", command=self.forget)
         self.menu.add_separator()
@@ -193,6 +176,7 @@ class TaoWindow:
         self.root.mainloop()
 
     def quit(self) -> None:
+        self.app_window.close()
         self.root.quit()
 
     # ---------- talking to the agent ----------
@@ -202,7 +186,7 @@ class TaoWindow:
         Not tkinter's simpledialog: that one is modal (it grabs all input) and opened on top of
         Tao. On macOS, Tk then sent those clicks to the always-on-top sprite window, the grab
         threw them away, and neither OK, Cancel nor Tao responded."""
-        if self.busy:
+        if self.session.busy:
             self.while_busy("One thing at a time! I'm still on the last one.")
             return
         if self.ask_box is None:
@@ -257,29 +241,18 @@ class TaoWindow:
             self.ask_open = False
 
     def start_request(self, text: str) -> None:
-        if self.busy:
-            return
-        print(f"\nyou> {text}")
-        if self.wander_to is not None:
-            self.stop_wandering()
-        self.busy = True
-        threading.Thread(target=self.work, args=(text,), daemon=True).start()
-
-    def work(self, text: str) -> None:
-        """Agent thread."""
-        try:
-            run_agent(text, self.history, self.model, ui=self.ui)
-        except Exception as e:
-            self.ui.emit("tao", f"Oops, something broke: {type(e).__name__}: {e}")
-        finally:
-            self.events.put(("done", None))
+        if not self.session.ask(text, "bubble"):     # the Tao window got in first
+            self.while_busy("One thing at a time! I'm still on the last one.")
 
     def forget(self) -> None:
-        if self.busy:
+        if not self.session.delete(self.session.chat["id"]):
             self.while_busy("Let me finish this first.")
             return
-        self.history.clear()
         self.say("Fresh start!")
+
+    def in_window(self) -> bool:
+        """Is this request being read in the Tao window? Then Tao doesn't repeat it in the bubble."""
+        return self.session.surface == "window" and self.app_window.is_open()
 
     def poll(self) -> None:
         """Drain events from the agent thread (main thread, every 50 ms)."""
@@ -292,9 +265,12 @@ class TaoWindow:
         self.root.after(50, self.poll)
 
     def handle(self, kind: str, payload) -> None:
-        if kind == "thinking":
+        if kind == "started":
+            if self.wander_to is not None:
+                self.stop_wandering()
+        elif kind == "thinking":
             self.state = "thinking"
-            if self.bubble_spec is None:
+            if self.bubble_spec is None and not self.in_window():
                 self.show_bubble("…", seconds=None)
                 self.thinking_bubble = True
         elif kind == "running":
@@ -302,24 +278,24 @@ class TaoWindow:
             if payload == "speak":
                 self.quack_until = time.monotonic() + 3
         elif kind in ("tao", "stopped"):
-            self.say(payload)
+            if self.in_window():
+                self.quack_until = time.monotonic() + QUACK_SECONDS
+            else:
+                self.say(payload)
         elif kind == "confirm":
-            name, inputs, answer, done = payload
+            # Asked here even if the window asks too: it may be hidden behind Chrome. First answer counts.
             self.state = "idle"
-
-            def on_answer(ok):
-                self.pending_confirm = None
-                answer.update(ok=ok)
-                done.set()                          # wakes the agent thread
-
-            self.pending_confirm = (f"Can I {describe_call(name, inputs)}?", on_answer)
+            self.pending_confirm = (payload["question"], lambda ok: self.session.answer(payload["id"], ok))
             self.show_confirm()
+        elif kind == "confirm_done":
+            self.pending_confirm = None
+            if self.bubble_spec is not None and self.bubble_spec[1]:    # the question, answered in the window
+                self.clear_bubble()
         elif kind == "done":
-            self.busy = False
             self.state = "idle"
             if self.thinking_bubble:
                 self.clear_bubble()
-        # "wants" and "result" are only logged in the terminal.
+        # The rest ("wants", "result", "time", "changed") is only for the terminal log and the window.
 
     def show_confirm(self) -> None:
         text, on_answer = self.pending_confirm
@@ -386,7 +362,7 @@ class TaoWindow:
 
     def is_free(self) -> bool:
         """Nothing going on: no request, no drag, Ask box closed, not already strolling or flying."""
-        return not (self.busy or self.state != "idle" or self.drag is not None or self.ask_open
+        return not (self.session.busy or self.state != "idle" or self.drag is not None or self.ask_open
                     or self.wander_to is not None or self.flight is not None)
 
     def wander_step(self) -> None:
@@ -558,7 +534,8 @@ class TaoWindow:
                     buttons: tuple = (), on_answer=None) -> None:
         self.clear_bubble()
         if len(text) > BUBBLE_MAX_CHARS:
-            text = text[: BUBBLE_MAX_CHARS - 1] + "…"
+            more = "" if buttons else " (Right-click me and Open Tao to read the rest.)"
+            text = text[: BUBBLE_MAX_CHARS - 1] + "…" + more
         self.bubble_spec = (text, buttons, on_answer)
         self.render_bubble()
         self.bubble_win.deiconify()
@@ -622,7 +599,8 @@ class TaoWindow:
                 tag = f"btn_{i}"
                 self.round_rect(c, bx, bottom - pad - 26, bx + 58, bottom - pad, r=8,
                                 fill=ACCENT if value else PAPER, outline=INK, width=2, tags=tag)
-                c.create_text(bx + 29, bottom - pad - 13, text=word, font=FONT, fill=INK, tags=tag)
+                c.create_text(bx + 29, bottom - pad - 13, text=word, font=FONT,
+                              fill=PAPER if value else INK, tags=tag)
                 c.tag_bind(tag, "<Button-1>", lambda _e, v=value: answer(v))
         else:
             c.tag_bind("bubble_body", "<Button-1>", lambda _e: self.clear_bubble())

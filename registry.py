@@ -1,6 +1,7 @@
 # registry.py
 from tools import open_url, open_app, quit_app, list_open_apps, describe_tabs, close_tabs, list_installed_apps, speak, save_note
-from browser import open_tab, navigate, read_page, click, type_text, press_key, PRESSABLE_KEYS, LABEL_CACHE
+from browser import (open_tab, navigate, read_page, click, type_text, press_key, press_key_for_real,
+                     PRESSABLE_KEYS, KEY_CODES, LABEL_CACHE)
 from skill_loader import read_skill
 
 BACKGROUND_PROPERTY = {
@@ -167,6 +168,23 @@ TOOL_SCHEMAS = [
         },
     },
     {
+        "name": "press_key_for_real",
+        "description": "Fallback for when press_key or click doesn't work because a page only responds to a real "
+                       "person (e.g. logins that Chrome autofilled). Brings the tab and Chrome to the FRONT, puts the "
+                       "cursor in element [n] from the latest read_page (if given), and presses the key through "
+                       "macOS as if the user had. Use only when a skill says to, or after the normal tools failed.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "tab_id": TAB_ID_PROPERTY,
+                "key": {"type": "string", "enum": list(KEY_CODES)},
+                "n": {"type": "integer",
+                      "description": "Optional: element [number] to put the cursor in first, from the latest read_page"},
+            },
+            "required": ["tab_id", "key"],
+        },
+    },
+    {
         "name": "list_installed_apps",
         "description": "Lists the exact names of every installed application on the user's Mac, one per line, "
         "whether or not they are running. Use this to find the right name before open_app",
@@ -223,6 +241,7 @@ FUNCTIONS = {
     "click": click,
     "type_text": type_text,
     "press_key": press_key,
+    "press_key_for_real": press_key_for_real,
     "list_installed_apps": list_installed_apps,
     "read_skill": read_skill,
     "save_note": save_note,
@@ -266,6 +285,8 @@ FRIENDLY = {
     "type_text": lambda tab_id, n, text: (f'type "{short(text)}" into {element_label(tab_id, n)}' if text
                                           else f"clear {element_label(tab_id, n)}"),
     "press_key": lambda tab_id, key: f"press {key}",
+    "press_key_for_real": lambda tab_id, key, n=None: (f"bring Chrome forward and press {key} in "
+                                                       f"{element_label(tab_id, n) if n is not None else 'the page'}"),
     "read_skill": "read my {name} guide",
     "save_note": 'save a note called "{title}"',
 }

@@ -4,3 +4,9 @@ __pycache__/
 .DS_Store
 
 api_keys.json
+
+# Tao's memory of the user: personal, stays on this Mac
+memory/
+
+# Saved chats: personal too (they include what Tao read on web pages)
+chats/

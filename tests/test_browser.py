@@ -3,7 +3,8 @@
 # with no model involved. Chrome must be running, with View → Developer →
 # Allow JavaScript from Apple Events turned on.
 #
-#   python tests/test_browser.py
+#   python tests/test_browser.py              (stays in the background)
+#   python tests/test_browser.py --real-keys  (also tests press_key_for_real: brings Chrome to the front)
 import re
 import sys
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))          # so "import browser" works when run as a script
 
-from browser import open_tab, read_page, click, type_text, press_key, run_js
+from browser import open_tab, read_page, click, type_text, press_key, press_key_for_real, run_js
 from tools import close_tabs, is_running, run_applescript
 
 PAGE = (ROOT / "tests" / "browser_test.html").as_uri()
@@ -103,6 +104,15 @@ def main() -> None:
         check("unknown element number is refused", "call read_page first" in result, result)
         result = press_key(tab, "F13")
         check("unsupported key is refused", result.startswith("Can't press"), result)
+
+        # A real key press through macOS (needs Accessibility permission; brings Chrome forward).
+        if "--real-keys" in sys.argv:
+            page = read_page(tab)
+            search = element(page, 'input "Search"')
+            type_text(tab, search, "real goose")
+            result = press_key_for_real(tab, "Enter", search)
+            check("press_key_for_real presses Enter", result.startswith("Pressed Enter for real"), result)
+            check("the real Enter submitted the form", "You searched for: real goose" in read_page(tab))
 
         # Paging and filtering.
         page = read_page(tab, query="re-render")

@@ -1,0 +1,138 @@
+# Tests what the sprite and the Tao window share: asking, approving, stopping, saved chats, notes, memory.
+# Uses a scripted model and pretend tools in a temporary folder: no API calls, nothing on your Mac changes.
+#   python tests/test_session.py
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import core.chats
+import memory
+import notes
+import registry
+import tools
+from core.model import FakeModel
+from core.session import Session
+
+TMP = Path(tempfile.mkdtemp())
+core.chats.CHATS_DIR = TMP / "chats"
+memory.MEMORY_FILE = TMP / "memory" / "user.md"
+tools.NOTES_DIR = TMP / "notes"
+ran = []
+registry.FUNCTIONS["open_app"] = lambda app, background=False: ran.append(app) or f"Opened {app}."
+
+
+def say(text):
+    return {"stop_reason": "end_turn", "content": [{"type": "text", "text": text}]}
+
+def use(*apps):
+    return {"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": f"t{app}", "name": "open_app", "input": {"app": app}} for app in apps]}
+
+def wait(check):
+    end = time.monotonic() + 5
+    while not check():
+        assert time.monotonic() < end, "timed out"
+        time.sleep(0.01)
+
+def steps(session):
+    return [(i["label"], i["status"]) for i in session.snapshot()["chat"]["items"] if i["kind"] == "step"]
+
+def check_history(messages):
+    """The API rejects a chat where a tool call has no result right after it."""
+    for message, following in zip(messages, messages[1:] + [None]):
+        if message["role"] == "assistant":
+            calls = [b["id"] for b in message["content"] if b["type"] == "tool_use"]
+            assert not calls or [b["tool_use_id"] for b in following["content"]] == calls
+
+
+def test_approve_and_decline():
+    session = Session(FakeModel([use("Notes", "Mail"), say("Done.")]))
+    assert session.ask("open things", "window")
+    assert not session.ask("another", "bubble"), "one request at a time"
+    wait(lambda: session.pending)
+    first = session.pending["id"]
+    assert not session.switch_to(None) and not session.delete(session.chat["id"])
+    assert steps(session) == [("open Notes", "running"), ("open Mail", "running")]
+    session.answer(first, True)
+    wait(lambda: session.pending and session.pending["id"] != first)
+    assert steps(session)[0] == ("open Notes", "done")
+    session.answer(first, True)                   # a late click on the old question must not approve the new one
+    assert session.pending
+    session.answer(session.pending["id"], False)
+    wait(lambda: not session.busy)
+    assert ran == ["Notes"] and steps(session)[1] == ("open Mail", "declined")
+    check_history(session.chat["messages"])
+
+
+def test_stop():
+    ran.clear()
+    session = Session(FakeModel([use("A", "B"), say("never said")]))
+    session.ask("go", "window")
+    wait(lambda: session.pending)
+    session.stop()
+    wait(lambda: not session.busy)
+    assert ran == [] and [s for _, s in steps(session)] == ["stopped", "stopped"]
+    assert session.snapshot()["notice"] == "Stopped."
+    check_history(session.chat["messages"])
+
+
+def test_chats_survive_restart():
+    session = Session(FakeModel([say("Hi!")]))
+    session.ask("  hello\nthere ", "bubble")
+    wait(lambda: not session.busy)
+    chat_id, items = session.chat["id"], session.snapshot()["chat"]["items"]
+    again = Session(FakeModel([]))
+    assert again.snapshot()["chat"]["items"] == [] and again.saved[chat_id]["title"] == "hello there"
+    again.switch_to(chat_id)
+    assert again.snapshot()["chat"]["items"] == items
+    assert core.chats.chat_path(chat_id).stat().st_mode & 0o077 == 0, "only you can read it"
+    again.delete(chat_id)
+    assert not core.chats.chat_path(chat_id).exists() and again.chat["messages"] == []
+    try:
+        again.switch_to("../memory/user")
+        assert False, "should refuse"
+    except ValueError:
+        pass
+
+
+def test_crash_is_reported():
+    class Broken:
+        def ask(self, messages, tools):
+            raise RuntimeError("no brain")
+    session = Session(Broken())
+    session.ask("hi", "window")
+    wait(lambda: not session.busy)
+    assert "no brain" in session.snapshot()["notice"]
+
+
+def test_notes():
+    assert notes.list_notes() == []
+    tools.shows_notes = lambda: True
+    result = tools.save_note("Due this week", "# Due\n- [ ] Lab 5\n- [x] Essay")
+    chat = {"messages": [{"role": "assistant", "content": [{"type": "tool_use", "id": "n", "name": "save_note", "input": {}}]}], "labels": {}}
+    name = core.chats.display_items(chat, [result], True)[0]["note"]
+    assert notes.list_notes()[0]["name"] == name and notes.list_notes()[0]["title"] == "Due this week"
+    assert "- [x] Lab 5" in notes.check_item(name, 1, "- [ ] Lab 5", True)
+    assert notes.check_item(name, 1, "- [ ] Lab 5", False) == notes.read_note(name), "stale line: no change"
+    assert "- [x] Lab 5" in notes.read_note(name)
+    try:
+        notes.read_note("../memory/user.md")
+        assert False, "should refuse"
+    except ValueError:
+        pass
+
+
+def test_memory_edits_dont_collide():
+    assert memory.save_memory("# About\n- likes tea", base="")
+    assert not memory.save_memory("# Old", base=""), "written since: keep the newer one"
+    assert memory.load_memory() == "# About\n- likes tea"
+
+
+for name, test in list(globals().items()):
+    if name.startswith("test_"):
+        test()
+        print(f"ok  {name}")

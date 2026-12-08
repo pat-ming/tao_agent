@@ -1,0 +1,142 @@
+# frontend/app_window.py
+"""The Tao window, seen from Tao's side: opens it, answers it, and keeps it up to date.
+
+The window is a web page (frontend/window/) in a native macOS window. It runs in a process of its
+own, because it and the sprite (Tk) both insist on being a process's main thread. The two processes
+talk through stdin/stdout pipes, one JSON message per line. Not through a localhost web server:
+any website you visit can send requests to one of those, and Tao can control this Mac.
+"""
+import base64
+import json
+import queue
+import subprocess
+import sys
+import threading
+
+import core.loop
+import memory
+import notes
+import tools
+from paths import PACKAGED, SOURCE_DIR
+from skill_loader import list_skills
+
+SHEET = SOURCE_DIR / "out" / "tao_goose_sheet"
+STATE = object()                                 # in the outbox: "send the current state"
+
+
+class AppWindow:
+    def __init__(self, session):
+        self.session = session
+        self.process = None
+        self.outbox = None
+        self.lock = threading.Lock()
+        self.state_queued = False
+        session.listeners.append(lambda kind, payload: self.send_state())
+        tools.shows_notes = lambda: self.is_open() and session.surface == "window"
+
+    def is_open(self) -> bool:
+        return self.process is not None and self.process.poll() is None
+
+    def open(self) -> None:
+        """Open the window, or bring it to the front if it's already open."""
+        if self.is_open():
+            self.send({"type": "focus"})
+            return
+        command = [sys.executable] if PACKAGED else [sys.executable, str(SOURCE_DIR / "main.py")]
+        # start_new_session: Ctrl+C in the terminal goes to Tao, which then closes the window itself.
+        self.process = subprocess.Popen(command + ["--window"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        text=True, encoding="utf-8", start_new_session=True)
+        self.outbox = queue.Queue()
+        self.state_queued = False
+        threading.Thread(target=self.read, args=(self.process,), daemon=True).start()
+        threading.Thread(target=self.write, args=(self.process, self.outbox), daemon=True).start()
+
+    def close(self) -> None:
+        if self.is_open():
+            self.process.terminate()
+
+    # ---------- Tao -> window ----------
+    def send(self, message) -> None:
+        if self.is_open():
+            self.outbox.put(message)
+
+    def send_state(self) -> None:
+        """Queue one update. Several changes in a row become a single message with the latest state."""
+        with self.lock:
+            if self.state_queued or not self.is_open():
+                return
+            self.state_queued = True
+        self.send(STATE)
+
+    def write(self, process, outbox) -> None:
+        while process.poll() is None:
+            try:
+                message = outbox.get(timeout=1)
+            except queue.Empty:
+                continue
+            if message is STATE:
+                with self.lock:
+                    self.state_queued = False
+                message = {"type": "state", "ask_first": core.loop.ASK_BEFORE_RUNNING, **self.session.snapshot()}
+            try:
+                process.stdin.write(json.dumps(message) + "\n")
+                process.stdin.flush()
+            except OSError:                      # the window was just closed
+                return
+
+    # ---------- window -> Tao ----------
+    def read(self, process) -> None:
+        for line in process.stdout:
+            try:
+                self.handle(json.loads(line))
+            except Exception as e:               # a bad message or missing file must not cut the window off
+                self.send({"type": "toast", "text": str(e) or type(e).__name__})
+        process.wait()
+
+    def handle(self, message: dict) -> None:
+        session, kind = self.session, message["type"]
+        if kind == "ready":
+            meta = json.loads(SHEET.with_suffix(".json").read_text())
+            png = base64.b64encode(SHEET.with_suffix(".png").read_bytes()).decode()
+            self.send({"type": "hello", "sheet": meta, "png": f"data:image/png;base64,{png}",
+                       "skills": [{k: s[k] for k in ("name", "description")} for s in list_skills()],
+                       "memory_limit": memory.MAX_CHARS})
+            self.send_state()
+        elif kind == "ask":
+            if not session.ask(message["text"], "window"):
+                self.send({"type": "unsent", "text": message["text"]})
+        elif kind == "stop":
+            session.stop()
+        elif kind == "answer":
+            session.answer(message["id"], message["ok"] is True)
+        elif kind == "open_chat":                # id is null for a new chat
+            if not session.switch_to(message["id"]):
+                self.send({"type": "toast", "text": "Tao is still working in this chat. Stop it or let it finish first."})
+        elif kind == "delete_chat":
+            if not session.delete(message["id"]):
+                self.send({"type": "toast", "text": "Tao is still working in this chat. Stop it first."})
+        elif kind == "list_notes":
+            self.send({"type": "notes", "notes": notes.list_notes()})
+        elif kind == "open_note":
+            self.send_note(message["name"], notes.read_note(message["name"]))
+        elif kind == "check_item":
+            self.send_note(message["name"], notes.check_item(message["name"], message["line"],
+                                                             message["text"], message["done"]))
+        elif kind == "edit_note":
+            path = str(notes.note_path(message["name"]))
+            if tools.run_subprocess("open", [path])[0] != 0:      # no default app for .md files
+                tools.run_subprocess("open", ["-e", path])
+        elif kind == "get_memory":
+            self.send({"type": "memory", "text": memory.load_memory()})
+        elif kind == "save_memory":
+            saved = memory.save_memory(message["text"], base=message["base"])
+            self.send({"type": "memory_saved", "ok": saved, "text": memory.load_memory()})
+        elif kind == "set_ask_first":
+            core.loop.ASK_BEFORE_RUNNING = message["on"] is True
+            self.send_state()
+        elif kind == "open_link":
+            if message["url"].startswith(("https://", "http://")):
+                tools.run_subprocess("open", [message["url"]])
+
+    def send_note(self, name: str, text: str) -> None:
+        self.send({"type": "note", "name": name, "text": text})

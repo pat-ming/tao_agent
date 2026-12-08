@@ -410,3 +410,100 @@ def press_key(tab_id: str, key: str) -> str:
         return after_action(tab_id, result)
     except RuntimeError as e:
         return f"Failed to press {key}: {e}"
+
+
+# --- AI TOOLS: REAL KEY PRESSES (fallback) ---
+# Everything above acts through page scripts, which Chrome marks as "untrusted". Most pages don't
+# care, but a few things only respond to a real person, e.g. Chrome releases autofilled logins to the
+# page only after a real click or key press. This tool presses a key through macOS itself
+# (System Events), exactly as if the user had. The cost: Chrome has to be the front app, because a real
+# key press goes to whatever app is in front. Needs Accessibility permission for the terminal running Tao.
+
+# macOS "key codes" for the keys Tao can press (physical key numbers, not letters).
+KEY_CODES = {"Enter": 36, "Tab": 48, "Escape": 53,
+             "ArrowLeft": 123, "ArrowRight": 124, "ArrowDown": 125, "ArrowUp": 126}
+
+# Tab ids are bigger than AppleScript's largest integer (536,870,911), so AppleScript turns them into
+# decimals and a plain `id of t is tabId` never matches. Letting Chrome do the match
+# (`tabs whose id is ...`) works, and so does comparing two ids that both came from Chrome.
+BRING_TAB_FORWARD_SCRIPT = """
+on run argv
+    set tabNum to (item 1 of argv) as integer
+    tell application "Google Chrome"
+        repeat with w in windows
+            set matches to (tabs of w whose id is tabNum)
+            if (count of matches) > 0 then
+                set targetId to id of item 1 of matches
+                repeat with i from 1 to (count of tabs of w)
+                    if id of tab i of w is targetId then
+                        set active tab index of w to i
+                        set index of w to 1
+                        activate
+                        return "ok"
+                    end if
+                end repeat
+            end if
+        end repeat
+    end tell
+    error "No open tab with id " & (item 1 of argv)
+end run
+"""
+
+# Checks and presses in ONE script, so nothing can come to the front in between:
+# if Chrome isn't the front app, or the tab isn't the one in front, it refuses instead of typing
+# into whatever app the user is looking at.
+REAL_KEY_SCRIPT = """
+on run argv
+    tell application "System Events" to set frontApp to name of first application process whose frontmost is true
+    if frontApp is not "Google Chrome" then return "not-front:" & frontApp
+    tell application "Google Chrome"
+        set wanted to (tabs of window 1 whose id is ((item 1 of argv) as integer))
+        if (count of wanted) is 0 then return "wrong-tab"
+        if (id of active tab of window 1) is not (id of item 1 of wanted) then return "wrong-tab"
+    end tell
+    tell application "System Events" to key code ((item 2 of argv) as integer)
+    return "pressed"
+end run
+"""
+
+def press_key_for_real(tab_id: str, key: str, n: int | None = None) -> str:
+    try:
+        require_chrome()
+        tab_id = clean_tab_id(tab_id)
+        if key not in KEY_CODES:
+            return f"Can't press {key!r}. Keys: {', '.join(KEY_CODES)}."
+
+        # 1. Bring the tab to the front (Chrome too).
+        returncode, _, stderr = run_applescript(BRING_TAB_FORWARD_SCRIPT, [tab_id])
+        if returncode != 0:
+            return f"Failed to bring tab {tab_id} to the front: {describe_failure(stderr, returncode)}"
+        time.sleep(0.4)                                  # give macOS a moment to switch apps
+
+        # 2. Put the cursor in element n (same label and read-only checks as click).
+        where = "the page"
+        if n is not None:
+            outcome = act_on_element("focus", tab_id, n)
+            if not outcome["acted"]:
+                return outcome["message"]
+            where = element_label_for(tab_id, n)
+
+        # 3. Press the key for real, only if Chrome and this tab are still in front.
+        returncode, stdout, stderr = run_applescript(REAL_KEY_SCRIPT, [tab_id, str(KEY_CODES[key])])
+        if returncode != 0:
+            message = stderr.lower()
+            if "not allowed" in message or "assistive" in message or "1002" in message:
+                return ("Failed: macOS won't let Tao press keys. Turn it on in System Settings → Privacy & "
+                        "Security → Accessibility for the app running Tao (your terminal), then try again.")
+            return f"Failed to press {key}: {describe_failure(stderr, returncode)}"
+        if stdout.startswith("not-front:"):
+            return f"Didn't press {key}: {stdout.split(':', 1)[1]} came to the front instead of Chrome."
+        if stdout == "wrong-tab":
+            return f"Didn't press {key}: a different tab was in front."
+
+        return after_action(tab_id, {"acted": True, "message": f"Pressed {key} for real in {where}."})
+    except RuntimeError as e:
+        return f"Failed to press {key} for real: {e}"
+
+
+def element_label_for(tab_id: str, n) -> str:
+    return LABEL_CACHE.get(tab_id, {}).get(int(n), f"element {n}")
