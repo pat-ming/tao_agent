@@ -11,13 +11,18 @@ quick and must not draw directly. Kinds: the ones core.loop emits (thinking, run
   confirm_done  that question was answered, here or elsewhere
   done          the request is over
   changed       the chat or the list of chats changed
+  draft         payload = Tao's reply so far, while it's still being written (sent at most every DRAFT_EVERY seconds)
 """
 import threading
+import time
 
 from core.chats import (delete_chat, display_items, list_chats, load_chat, new_chat, save_chat, summary)
 from core.loop import run_agent
 from memory import remember_in_background
 from registry import describe_call
+
+
+DRAFT_EVERY = 0.08                               # seconds between draft updates: smooth, without flooding the window
 
 
 class Session:
@@ -34,6 +39,8 @@ class Session:
         self.notice = ""                         # something that went wrong and isn't part of the chat
         self.live_results: list[str] = []        # results of the current step's tools so far
         self.pending = None                      # the Yes/No question Tao is waiting on
+        self.draft = ""                          # Tao's reply as it's being written; "" once it's in the chat
+        self.draft_sent = 0.0
         self.confirm_count = 0
 
     def tell(self, kind: str, payload=None) -> None:
@@ -117,6 +124,7 @@ class Session:
                 "stopping": self.stopping,
                 "activity": self.activity,
                 "notice": self.notice,
+                "draft": self.draft,
                 "confirm": self.pending and {"id": self.pending["id"], "question": self.pending["question"]},
             }
 
@@ -134,7 +142,7 @@ class Session:
             self.save()
             with self.lock:
                 self.busy = self.stopping = False
-                self.activity = ""
+                self.activity, self.draft = "", ""
             self.tell("done")
 
     def save(self) -> None:
@@ -147,9 +155,19 @@ class Session:
 
     # The three methods below make a Session a frontend for core.loop (same shape as ConsoleUI).
     def emit(self, kind: str, text: str) -> None:
+        if kind == "draft":                      # many times a second: not logged, and passed on at a steady pace
+            with self.lock:
+                self.draft = text
+                if time.monotonic() - self.draft_sent < DRAFT_EVERY:
+                    return
+                self.draft_sent = time.monotonic()
+            self.tell(kind, text)
+            return
         if text and kind not in ("thinking", "running"):
             print(f"  [{kind}] {text}")          # the terminal keeps a full log
         with self.lock:
+            if kind in ("tao", "wants", "thinking", "stopped"):
+                self.draft = ""                  # the reply is in the chat now (or there wasn't one)
             if kind == "thinking":
                 self.live_results = []
                 if not self.stopping:

@@ -21,6 +21,8 @@ TMP = Path(tempfile.mkdtemp())
 core.chats.CHATS_DIR = TMP / "chats"
 memory.MEMORY_FILE = TMP / "memory" / "user.md"
 tools.NOTES_DIR = TMP / "notes"
+import core.loop
+core.loop.TIMINGS_FILE = TMP / "timings.jsonl"
 ran = []
 registry.FUNCTIONS["open_app"] = lambda app, background=False: ran.append(app) or f"Opened {app}."
 
@@ -101,12 +103,46 @@ def test_chats_survive_restart():
 
 def test_crash_is_reported():
     class Broken:
-        def ask(self, messages, tools):
+        def ask(self, messages, tools, on_text=None):
             raise RuntimeError("no brain")
     session = Session(Broken())
     session.ask("hi", "window")
     wait(lambda: not session.busy)
     assert "no brain" in session.snapshot()["notice"]
+
+
+def test_draft_shows_while_writing():
+    seen = []
+    session = Session(FakeModel([say("Hello there, this is a long reply.")]))
+    session.listeners.append(lambda kind, payload: kind == "draft" and seen.append(session.snapshot()["draft"]))
+    session.ask("hi", "window")
+    wait(lambda: not session.busy)
+    assert seen and seen[0].startswith("Hello"), "the reply was shown before it finished"
+    assert session.snapshot()["draft"] == "", "once it's in the chat, the draft is gone"
+
+
+def test_look_tools_run_together():
+    started = []
+    def slow(name):
+        def look(**inputs):
+            started.append((name, time.monotonic()))
+            time.sleep(0.3)
+            return f"{name} looked"
+        return look
+    for name in ("read_page", "describe_tabs"):
+        registry.FUNCTIONS[name] = slow(name)
+    both = {"stop_reason": "tool_use", "content": [
+        {"type": "tool_use", "id": "a", "name": "read_page", "input": {"tab_id": "1"}},
+        {"type": "tool_use", "id": "b", "name": "describe_tabs", "input": {}}]}
+    session = Session(FakeModel([both, say("Done.")]))
+    session.ask("look twice", "window")
+    wait(lambda: not session.busy)
+    assert abs(started[0][1] - started[1][1]) < 0.2, "both started at once"
+    results = session.chat["messages"][2]["content"]
+    assert [(r["tool_use_id"], r["content"]) for r in results] == [("a", "read_page looked"), ("b", "describe_tabs looked")]
+    check_history(session.chat["messages"])
+    record = core.loop.json.loads((TMP / "timings.jsonl").read_text().splitlines()[-1])
+    assert record["steps"] == 2 and set(record["tools"]) == {"read_page", "describe_tabs"}
 
 
 def test_notes():

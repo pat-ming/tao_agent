@@ -9,6 +9,7 @@
 #
 # Same rules as tools.py: helpers return data and raise RuntimeError; AI tools return a short
 # string and never raise.
+import base64
 import json
 import re
 import time
@@ -30,8 +31,8 @@ READ_ONLY_DOMAINS = [
 ]
 
 TAGGED_MAX = 500      # most elements read_page numbers on one page
-SHOWN_MAX = 60        # most elements one read_page call lists
-TEXT_CHUNK = 3000     # characters of page text per read_page call
+SHOWN_MAX = 40        # most elements one read_page call lists (each read stays in the chat, slowing later steps)
+TEXT_CHUNK = 2500     # characters of page text per read_page call
 LOAD_TIMEOUT = 15     # seconds to wait for a page to load after navigate / open_tab
 ACT_LOAD_TIMEOUT = 5  # seconds to wait after a click or key press that starts loading a page
 
@@ -208,6 +209,42 @@ def page_data(text: str) -> str:
     """Page text goes to the model wrapped in <page_content> markers. Remove any markers the
     page itself contains, so a page can't end the block early and pose as Tao's own words."""
     return re.sub(r"</?\s*page_content\s*>", "", text, flags=re.IGNORECASE)
+
+
+def download(tab_id: str, url: str, max_bytes: int, timeout: float = 60) -> tuple[bytes, str]:
+    """Fetch a file with the tab's own login and return (bytes, content type). Not an AI tool.
+    Nothing lands in the Downloads folder, and the tab stays on its page. `url` must be on the tab's own
+    site (it may redirect elsewhere, as Canvas does).
+
+    run_js can't wait for a fetch, so this starts one, checks on it, then copies the bytes out in pieces."""
+    run_js(tab_id, load_js("download"), {"url": url, "max_bytes": max_bytes})
+    started = time.monotonic()
+    try:
+        while True:
+            state = run_js(tab_id, "const { bytes, abort, ...rest } = window.__taoDownload; return rest;")
+            if state["state"] == "done":
+                break
+            if state["state"] == "error":
+                raise RuntimeError(state["error"])
+            if time.monotonic() - started > timeout:
+                raise RuntimeError(f"the download took longer than {timeout:g}s")
+            time.sleep(0.2)
+        data = bytearray()
+        while len(data) < state["size"]:
+            piece = run_js(tab_id, """
+                const bytes = window.__taoDownload.bytes.subarray(args.start, args.start + 393216);
+                let text = "";
+                for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+                return btoa(text);""", {"start": len(data)})
+            if not piece:
+                raise RuntimeError("the download was cut short")
+            data += base64.b64decode(piece)
+        return bytes(data), state["type"]
+    finally:
+        try:
+            run_js(tab_id, "window.__taoDownload?.abort?.(); delete window.__taoDownload; return true;")
+        except RuntimeError:
+            pass                          # the tab is gone, and the download with it
 
 
 # --- AI TOOLS: TABS ---

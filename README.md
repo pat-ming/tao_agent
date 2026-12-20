@@ -35,6 +35,45 @@ How it fits together:
 
 `python tests/test_session.py` tests the shared parts without using the API.
 
+## Study helper (in progress)
+
+The plan is in `docs/study-helper.md`. So far Tao can go through one Canvas course, save its files, and report
+what it has and what it couldn't get. No AI is used. Log in to Canvas in Chrome, then:
+
+```
+python -m study.build https://wustl.instructure.com/courses/12345
+```
+
+`python -m study.terms` lists your Canvas courses and says which are current and why (from the Term column of Canvas's
+All Courses page and WashU's academic calendar, checked against the term in the course name).
+
+Then build the topic graph (this one uses Claude Haiku 5.5 and sends course text to Anthropic; `--only` limits it to
+matching titles). Run it again after new files arrive: only new documents are read and added, and existing topics
+keep their ids. `--rebuild` starts the graph over:
+
+```
+python -m study.understand https://wustl.instructure.com/courses/12345 --only "^Lecture (9|1[0-3])\.pdf$"
+python -m study.tidy https://wustl.instructure.com/courses/12345         # suggest duplicate topics; --apply 1,3 merges those
+```
+
+Keep courses up to date once a day while Tao is open (new files are sent to Claude Haiku 5.5, at most $1 a day):
+
+```
+python -m study.daily --follow https://wustl.instructure.com/courses/12345    # or --follow all
+python -m study.daily                                                        # how the last check went
+python -m study.daily --now                                                  # check now
+python -m study.daily --stop
+```
+
+The goose tells you what's new. Courses are archived a week after finals: kept, but only searched when you name them.
+
+It reads PDF, PowerPoint (`.pptx`) and Word (`.docx`) files, from the Files tab too when a course shows one. Old `.ppt` and
+`.doc` files, and pictures, are only listed. The Files tab is skipped in courses where you're staff.
+
+It works in a background tab, and clicks nothing but "Next Page" in a long Files folder. Ctrl+C stops it; running it again skips files it already has.
+Add `--report` to see the last report again. Everything is saved in `courses/` (gitignored).
+`python tests/test_study.py` and `python tests/test_office.py` test it without Chrome or Canvas.
+
 ## Tools
 
 Helper functions: (Low-level. Not to be accessed by the Agent)
@@ -56,6 +95,12 @@ AI Functions: (High-level functions which can be used by the Agent)
 - `speak` speaks uses Mac TTS.
 - `save_note` saves a Markdown note to `~/Documents/Tao Notes/` and opens it. It's for results too long for the bubble.
 - `read_skill` loads one of the guides in `skills/`.
+- `canvas_due` and `canvas_announcements` (`canvas_tools.py`) do the two most common Canvas jobs in one step, through a
+  background tab that's kept open for 10 minutes so the next request doesn't wait for a new one.
+- `course_search` and `course_topics` (`study/tools.py`) answer from courses Tao has saved, in milliseconds.
+
+Speed: replies stream into the bubble and the window as they're written, and several look-only tools in one step run at
+the same time. Each request's timing (model, tools, steps) is appended to `timings.jsonl`, which stays on this Mac.
 
 
 ## Browser tools (`browser.py`)

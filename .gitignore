@@ -10,3 +10,9 @@ memory/
 
 # Saved chats: personal too (they include what Tao read on web pages)
 chats/
+
+# Saved course materials for the study helper: private, and not ours to share
+courses/
+
+# How long each request took (core/loop.py): personal, stays on this Mac
+timings.jsonl

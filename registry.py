@@ -1,8 +1,10 @@
 # registry.py
 from tools import open_url, open_app, quit_app, list_open_apps, describe_tabs, close_tabs, list_installed_apps, speak, save_note
 from browser import (open_tab, navigate, read_page, click, type_text, press_key, press_key_for_real,
-                     PRESSABLE_KEYS, KEY_CODES, LABEL_CACHE)
+                     PRESSABLE_KEYS, KEY_CODES, LABEL_CACHE, TEXT_CHUNK)
 from skill_loader import read_skill
+from canvas_tools import canvas_due, canvas_announcements
+from study.tools import course_search, course_topics
 
 BACKGROUND_PROPERTY = {
     "type": "boolean",
@@ -15,6 +17,57 @@ ELEMENT_PROPERTY = {"type": "integer", "description": "Element [number] from the
 
 # What the AI sees.
 TOOL_SCHEMAS = [
+    {
+        "name": "canvas_due",
+        "description": "Everything due in the user's Canvas courses from today through the next `days` days, "
+                       "grouped by day with times, points and whether it's submitted, plus recent missing work. "
+                       "One call replaces browsing Canvas: use it first for anything about due dates, to-do lists "
+                       "or missing work.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"days": {"type": "integer", "description": "How many days ahead (default 7, at most 60)"}},
+        },
+    },
+    {
+        "name": "canvas_announcements",
+        "description": "Recent announcements from the user's active Canvas courses, newest first, with their text. "
+                       "Doesn't mark them read. Use it first for announcement digests and exam news.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "days": {"type": "integer", "description": "How many days back (default 7)"},
+                "course": {"type": "string", "description": "Optional: only courses whose name contains these words"},
+            },
+        },
+    },
+    {
+        "name": "course_search",
+        "description": "Search the saved copy of a course Tao has read (slides, homework, solutions, practice exams, "
+                       "announcements) and return matching passages with document, page and link. Instant, and no "
+                       "browsing. Use it first for \"where is X covered\", \"what did we learn about X\", or to ground "
+                       "an explanation in the course's own material. Try other words if nothing matches.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "Words to search for, e.g. memoryless property"},
+                "course": {"type": "string", "description": "Optional: course name, number or id; leave empty to search all"},
+            },
+            "required": ["query"],
+        },
+    },
+    {
+        "name": "course_topics",
+        "description": "What a saved course taught, as a topic tree. With no course: list saved courses. With a course: "
+                       "its outline of topics and ids. With a topic too: its summary, what it needs first, and every "
+                       "document and page that teaches it.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "course": {"type": "string", "description": "Course name, number or id"},
+                "topic": {"type": "string", "description": "Optional: a topic id or name from the outline"},
+            },
+        },
+    },
     {
         "name": "open_url",
         "description": "Open a link in the user's default browser for the user to look at. Use a full URL "
@@ -109,7 +162,7 @@ TOOL_SCHEMAS = [
     },
     {
         "name": "read_page",
-        "description": "Read a Chrome tab: title, URL, headings, visible text (3000 characters at a time) and "
+        "description": f"Read a Chrome tab: title, URL, headings, visible text ({TEXT_CHUNK} characters at a time) and "
                        "numbered interactive elements like [4] button \"Submit\", on-screen ones first. "
                        "Always call this before click / type_text / press_key, and again after any of them, "
                        "because the numbers only describe the page as it was when read. "
@@ -120,7 +173,8 @@ TOOL_SCHEMAS = [
             "properties": {
                 "tab_id": TAB_ID_PROPERTY,
                 "query": {"type": "string",
-                          "description": "Only list elements whose label or state contains this text"},
+                          "description": "Only list elements whose label or state contains this text. Use it when "
+                                         "you know what you're looking for: shorter reads make every later step faster."},
                 "offset": {"type": "integer",
                            "description": "Skip this many elements in the list (for paging; numbers don't change)"},
                 "text_offset": {"type": "integer",
@@ -246,11 +300,17 @@ FUNCTIONS = {
     "read_skill": read_skill,
     "save_note": save_note,
     "speak": speak,
+    "canvas_due": canvas_due,
+    "canvas_announcements": canvas_announcements,
+    "course_search": course_search,
+    "course_topics": course_topics,
 }
 
 # Tools that only look and change nothing: the loop runs these without asking.
 # Every other tool asks Yes/No first.
-LOOK_TOOLS = {"describe_tabs", "list_open_apps", "list_installed_apps", "read_page", "read_skill"}
+# The canvas_ tools open a background tab of their own, but only read through it.
+LOOK_TOOLS = {"describe_tabs", "list_open_apps", "list_installed_apps", "read_page", "read_skill",
+              "canvas_due", "canvas_announcements", "course_search", "course_topics"}
 
 
 # --- APPROVAL TEXT ---
@@ -289,6 +349,10 @@ FRIENDLY = {
                                                        f"{element_label(tab_id, n) if n is not None else 'the page'}"),
     "read_skill": "read my {name} guide",
     "save_note": 'save a note called "{title}"',
+    "canvas_due": "check what's due on Canvas",
+    "canvas_announcements": "read your Canvas announcements",
+    "course_search": 'search your course material for "{query}"',
+    "course_topics": "look at what your course covered",
 }
 
 def describe_call(name: str, inputs: dict) -> str:

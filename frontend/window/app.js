@@ -77,7 +77,7 @@ function draw() {
     else button.removeAttribute("aria-current");
   }
 
-  const items = JSON.stringify([chat.items, busy, state.activity, state.notice]);
+  const items = JSON.stringify([chat.items, busy, state.activity, state.notice, state.draft]);
   if (chat.id !== drawn.chat || items !== drawn.items) {
     const scroll = $("scroll");
     const follow = chat.id !== drawn.chat || scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
@@ -113,6 +113,7 @@ function drawTranscript() {
     out.push(item.kind === "user" ? el("div", { className: "you", textContent: item.text })
                                   : el("div", { className: "prose" }, markdown(item.text)));
   }
+  if (state.busy && state.draft) out.push(el("div", { className: "prose" }, markdown(state.draft)));   // still being written
   if (state.busy) {
     const goose = el("div", { className: "goose" });
     pose(goose, { Thinking: "walk_right", Working: "fly_right" }[state.activity] || "idle_right", 0.75);

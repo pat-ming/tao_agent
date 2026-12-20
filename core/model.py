@@ -89,9 +89,10 @@ class TaoModel:
     def system(self) -> str:
         return self.custom_system or TAO_SYSTEM_PROMPT + REPLY_STYLE[self.surface] + self.context
 
-    def ask(self, messages: list[dict], tools: list[dict]) -> dict:
+    def ask(self, messages: list[dict], tools: list[dict], on_text=None) -> dict:
+        """One step. on_text(reply so far) is called as words arrive, so they can be shown before the step ends."""
         try:
-            response = self.client.beta.messages.create(
+            with self.client.beta.messages.stream(
                 model=self.model,
                 max_tokens=16000,
                 system=self.system,
@@ -102,7 +103,13 @@ class TaoModel:
                 # If a safety classifier declines, let the API retry on a recommended fallback model.
                 betas=["server-side-fallback-2026-07-01"],
                 fallbacks="default",
-            )
+            ) as stream:
+                written = ""
+                for event in stream:
+                    if event.type == "text" and on_text:
+                        written += event.text
+                        on_text(written)
+                response = stream.get_final_message()
         except anthropic.AuthenticationError:
             return _say("I can't reach Claude: the API key was rejected. Check ANTHROPIC_API_KEY in .env.")
         except anthropic.RateLimitError:
@@ -136,12 +143,16 @@ class FakeModel:
         self.replies = replies      # the script (all the lines)
         self.position = 0           # which line we're on
 
-    def ask(self, messages: list[dict], tools: list[dict]) -> dict:
+    def ask(self, messages: list[dict], tools: list[dict], on_text=None) -> dict:
         if self.position >= len(self.replies):
             return {"stop_reason": "end_turn",
                     "content": [{"type": "text", "text": "(fake) I'm out of script."}]}
         reply = self.replies[self.position]
         self.position += 1
+        text = "".join(block["text"] for block in reply["content"] if block["type"] == "text")
+        if text and on_text:                    # pretend it arrived in two pieces
+            on_text(text[:len(text) // 2])
+            on_text(text)
         return reply
 
 

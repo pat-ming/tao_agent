@@ -8,6 +8,20 @@ description: Go through the user's Canvas (WashU) and pull together something us
 The user is a student at WashU. Your job is to go through their Canvas, gather the facts the request
 needs, and turn them into one clear result (usually a note) instead of a list of raw pages.
 
+## Use the quick tools first
+
+These answer in one step, instead of ten steps of browsing. Browse Canvas only for what they can't answer.
+
+| Request | Tool |
+|---|---|
+| What's due, a to-do list, missing work | `canvas_due` (days ahead) |
+| Announcements, exam news, "anything new?" | `canvas_announcements` (days back, optional course) |
+| "Where is X covered?", "what did we learn about X?", explaining something from a course | `course_search`, then `course_topics` |
+| What a course covered, what to learn first | `course_topics` |
+
+`course_search` and `course_topics` only know courses Tao has saved (`course_topics` with no course lists them).
+When you explain something, ground it in the course's own slides and cite them: "Lecture 12, slide 20".
+
 ## The address
 
 Canvas is at **https://wustl.instructure.com**. Never use washu.instructure.com: it doesn't exist.
@@ -83,7 +97,7 @@ rather than stopping.
 
 ## Recipes
 
-**To-do list / what's due:**
+**To-do list / what's due:** call `canvas_due`. If it fails, do it by hand:
 1. Planner items from today through 7 days ahead (or the range the user asked for). If the API fails,
    use the calendar agenda, or each course's assignments page.
 2. Keep things that need doing: not yet submitted, not just announcements. Note anything `missing`
@@ -92,7 +106,7 @@ rather than stopping.
 
 **Grades check:** `/grades` for the overview, then a course's `/grades` page only where the user wants detail.
 
-**Announcements digest:** each active course's `/announcements`, newest first. Keep only the last
+**Announcements digest:** call `canvas_announcements`. If it fails, read each active course's `/announcements`, newest first. Keep only the last
 week or so, one or two lines each, and pull out anything that changes a due date or an exam.
 
 **Course summary:** home, syllabus, modules and assignments for that one course: what it covers, how

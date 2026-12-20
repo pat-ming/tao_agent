@@ -27,6 +27,7 @@ from PIL import Image
 
 from core.session import Session
 from frontend.app_window import AppWindow
+from study.daily import Daily
 
 # The sprite sheet (PNG + JSON) is made by sprite.py: rerun it after editing the art.
 # Swapping in a different character only means changing SHEET.
@@ -105,6 +106,8 @@ class TaoWindow:
         self.session = Session(model)
         self.session.listeners.append(lambda kind, payload: self.events.put((kind, payload)))
         self.app_window = AppWindow(self.session)
+        self.daily = Daily(lambda text: self.events.put(("news", text)))
+        self.news = []                              # what the daily course check found, until there's a quiet moment
 
         root = self.root = make_overlay(tk.Tk())
         root.title("Tao")
@@ -122,6 +125,7 @@ class TaoWindow:
         self.bubble_h = 0
         self.bubble_timer = None
         self.thinking_bubble = False
+        self.draft_drawn = 0.0                       # when the reply-so-far bubble was last redrawn
 
         sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()
         self.x, self.y = sw - SPRITE_PX - 80, sh - SPRITE_PX - 90   # bottom-right, above the Dock
@@ -173,9 +177,11 @@ class TaoWindow:
         self.poll()
         self.schedule_wander()
         self.schedule_flight()
+        self.daily.start()
         self.root.mainloop()
 
     def quit(self) -> None:
+        self.daily.stop()
         self.app_window.close()
         self.root.quit()
 
@@ -262,6 +268,9 @@ class TaoWindow:
                 self.handle(kind, payload)
         except queue.Empty:
             pass
+        if self.news and self.is_free() and self.bubble_spec is None:
+            self.quack_until = time.monotonic() + QUACK_SECONDS
+            self.show_bubble(self.news.pop(0), seconds=None)     # stays until clicked: you may be away
         self.root.after(50, self.poll)
 
     def handle(self, kind: str, payload) -> None:
@@ -277,6 +286,13 @@ class TaoWindow:
             self.state = "working"
             if payload == "speak":
                 self.quack_until = time.monotonic() + 3
+        elif kind == "draft":
+            # The reply as it's written. Redrawn a few times a second at most: each redraw rebuilds the bubble.
+            now = time.monotonic()
+            if payload and not self.in_window() and self.pending_confirm is None and now - self.draft_drawn > 0.25:
+                self.draft_drawn = now
+                self.show_bubble(payload, seconds=None)
+                self.thinking_bubble = True          # cleared when the request ends, like the "…" bubble
         elif kind in ("tao", "stopped"):
             if self.in_window():
                 self.quack_until = time.monotonic() + QUACK_SECONDS
@@ -295,6 +311,8 @@ class TaoWindow:
             self.state = "idle"
             if self.thinking_bubble:
                 self.clear_bubble()
+        elif kind == "news":
+            self.news.append(payload)
         # The rest ("wants", "result", "time", "changed") is only for the terminal log and the window.
 
     def show_confirm(self) -> None:

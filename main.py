@@ -3,12 +3,17 @@
 #   python main.py --cli    -> plain terminal version
 #   python main.py --no-confirm  -> Tao acts without asking Yes/No first (combine with --cli if you like)
 #   (--window is how Tao starts the process that shows its window; you don't need it yourself.
-#    Open the window by right-clicking Tao.)
+#    Open the window by right-clicking Tao. --daily is the same: Tao's once-a-day course check, study/daily.py.)
 import sys
 
 if "--window" in sys.argv:               # first, so the window doesn't wait for the agent's imports
     from frontend.window_process import run
     run()
+    sys.exit()
+
+if "--daily" in sys.argv:
+    from study.daily import run_for_tao
+    run_for_tao()
     sys.exit()
 
 from dotenv import load_dotenv
