@@ -125,6 +125,34 @@ def test_users_app_stays_in_front():
         focus.front_app, focus.bring_back = real
 
 
+def test_home_page():
+    import todo
+    from frontend.app_window import AppWindow
+    todo.PATH, checks = TMP / "todo.json", []
+    todo.refresh_in_background = lambda: checks.append("checked")
+    tools.is_running = lambda app: True
+    session = Session(FakeModel([say("Hi."), say("Hi again.")]))
+    window, sent = AppWindow(session), []
+    window.is_open, window.send = lambda: True, sent.append
+    window.handle({"type": "home"})
+    assert sent[-1]["type"] == "home" and sent[-1]["todo"]["items"] == [] and checks == ["checked"]
+    window.handle({"type": "todo_add", "title": "Buy milk", "due": "2030-01-01"})
+    task = sent[-1]["todo"]["items"][0]
+    window.handle({"type": "todo_change", "id": task["id"], "changes": {"done": True}})
+    assert sent[-1]["todo"]["items"][0]["done"], "the window hears about every change"
+    todo.status.update(tried=todo.datetime.now(), problem="login")
+    window.handle({"type": "home"})
+    assert len(checks) == 1, "logged out: don't keep trying"
+    window.logging_in = todo.datetime.now()
+    window.handle({"type": "home"})
+    assert len(checks) == 2, "back from logging in"
+    for text in ("one", "two"):
+        window.handle({"type": "ask", "text": text, "new": True})
+        wait(lambda: not session.busy)
+    assert session.chat["title"] == "two" and len(session.saved) >= 2, "each question from Home is its own chat"
+    todo.listeners.clear()
+
+
 def test_theme_is_remembered():
     assert settings.load() == {"theme": "night"}, "night until you choose"
     settings.save("theme", "day")

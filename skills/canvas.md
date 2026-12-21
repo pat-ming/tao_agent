@@ -97,7 +97,8 @@ rather than stopping.
 
 ## Recipes
 
-**To-do list / what's due:** call `canvas_due`. If it fails, do it by hand:
+**To-do list / what's due:** call `canvas_due`. (Their own list, with tasks they added or ticked off, is `todo_list`;
+to add, move or tick something there, use `todo_add` and `todo_update`.) If it fails, do it by hand:
 1. Planner items from today through 7 days ahead (or the range the user asked for). If the API fails,
    use the calendar agenda, or each course's assignments page.
 2. Keep things that need doing: not yet submitted, not just announcements. Note anything `missing`

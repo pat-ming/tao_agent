@@ -8,14 +8,14 @@ const send = message => window.pywebview.api.send(JSON.stringify(message));
 const STARTERS = [
   { icon: "due", title: "What's due this week", ask: "What's due this week? Save it as a checklist, grouped by day." },
   { icon: "missing", title: "Find missing work", ask: "Am I missing any assignments? Check all my courses." },
-  { icon: "grades", title: "Check my grades", ask: "How are my grades looking in each course?" },
-  { icon: "news", title: "Catch up on announcements", ask: "Summarize this week's announcements from my courses." },
+  { icon: "grades", title: "Check my grades", short: "Grades", ask: "How are my grades looking in each course?" },
+  { icon: "news", title: "Catch up on announcements", short: "Announcements", ask: "Summarize this week's announcements from my courses." },
   { icon: "explain", title: "Explain a concept…", start: "Explain this to me step by step, with an example: " },
   { icon: "quiz", title: "Quiz me…", start: "Quiz me one question at a time, and tell me what I got wrong, on: " },
 ];
 
 let state = null;          // the latest state from Tao
-let page = "chat";
+let page = "hub";
 let sheet = null;          // the sprite sheet's layout
 let note = null;           // name of the open note
 let memoryBase = "";       // the memory text as last loaded, to notice unsaved edits
@@ -31,9 +31,11 @@ function receive(message) {
       document.documentElement.style.setProperty("--sheet", `url(${m.png})`);
       $("skills").replaceChildren(...m.skills.flatMap(s => [el("dt", { textContent: s.name }), el("dd", { textContent: s.description })]));
       pose($("home-goose"), "idle_down", 2.5);
+      pose($("hub-goose"), "idle_down", 1.5);
       setTheme(m.theme);
     },
     state(m) { state = m; setTheme(m.theme); draw(); },
+    home(m) { home = m; drawHome(); },
     unsent(m) { if (!$("input").value) fill(m.text); toast("Tao is still busy with the last request."); },
     notes(m) { drawNotes(m.notes); },
     note(m) { if (m.name === note) drawNote(m.text); },
@@ -112,6 +114,7 @@ function draw() {
   $("stop").disabled = stopping;
   $("send").hidden = busy;
   $("ask-first").checked = state.ask_first;
+  drawRecentChats();
 }
 function icon(name) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -206,12 +209,14 @@ function show(name) {
   if (name === "notes") { closeNote(); send({ type: "list_notes" }); }
   if (name === "memory") send({ type: "get_memory" });
   if (name === "chat") $("input").focus();
+  if (name === "hub") send({ type: "home" });
   draw();
 }
 
 let toastTimer;
-function toast(text) {
-  $("toast").textContent = text;
+function toast(text, undo) {
+  $("toast").replaceChildren(text);
+  if (undo) $("toast").append(el("button", { textContent: "Undo", onclick: () => { undo(); $("toast").hidden = true; } }));
   $("toast").hidden = false;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { $("toast").hidden = true; }, 5000);
@@ -262,6 +267,189 @@ $("composer").onsubmit = event => { event.preventDefault(); ask($("input").value
 $("stop").onclick = () => send({ type: "stop" });
 $("yes").onclick = () => state.confirm && send({ type: "answer", id: state.confirm.id, ok: true });
 $("no").onclick = () => state.confirm && send({ type: "answer", id: state.confirm.id, ok: false });
+
+// ---------- home ----------
+let home = null;           // the to-do list and recent notes, from Tao
+let editing = null;        // id of the task being edited: the list isn't redrawn meanwhile
+let showFinished = false;
+const change = (id, changes) => send({ type: "todo_change", id, changes });
+
+const isoDay = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const daysAway = due => Math.round((new Date(due.slice(0, 10) + "T12:00") - new Date(isoDay(new Date()) + "T12:00")) / 864e5);
+const sayDay = (due, options) => new Date(due.slice(0, 10) + "T12:00").toLocaleDateString(undefined, options);
+const sayTime = due => due.length > 10 ? new Date(due).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "";
+const SHORT = { weekday: "short", month: "short", day: "numeric" };
+
+// An empty date box shows today's date in gray, which looks chosen. Until it has one, it says "No date".
+function mayBeEmpty(input, words) {
+  input.dataset.empty = words;
+  const check = () => input.classList.toggle("unset", !input.value);
+  input.addEventListener("input", check);
+  check();
+  return check;
+}
+
+function groupOf(task) {
+  if (!task.due) return "Whenever";
+  const days = daysAway(task.due);
+  return days < 0 ? "Overdue" : days === 0 ? "Today" : days === 1 ? "Tomorrow"
+    : days < 7 ? sayDay(task.due, { weekday: "long", month: "short", day: "numeric" }) : "Later";
+}
+
+// What the goose has to say about your day. A different line each day, but the same one all day.
+const LINES = {
+  overdue: n => [`${n} overdue. The goose has noticed.`, `${n} overdue. We ride at dawn.`, `${n} overdue. I've seen worse. Not often.`],
+  today: n => [`${n} due today. I'm not worried. Are you?`, `${n} due today. Tophat on.`, `${n} due today. Phone in the other room.`],
+  cleared: () => ["Today's done. Go outside. Touch grass. I do.", "Nothing left today. Suspiciously good work."],
+  soon: n => [`Nothing due today. ${n} coming this week.`, `Today's clear. ${n} this week, but who's counting. (Me.)`],
+  free: () => ["Nothing due this week. Honk.", "Nothing due this week. I checked twice.", "Nothing due this week. Pond?"],
+  unknown: () => ["I haven't seen your Canvas yet."],
+};
+function gooseLine() {
+  if (!home) return "";
+  const tasks = home.todo.items.filter(t => !t.removed && t.due);
+  const open = tasks.filter(t => !t.done), count = (list, from, to) => list.filter(t => daysAway(t.due) >= from && daysAway(t.due) <= to).length;
+  const [overdue, today, week] = [count(open, -9999, -1), count(open, 0, 0), count(open, 1, 7)];
+  const [kind, n] = overdue ? ["overdue", overdue] : today ? ["today", today]
+    : !home.todo.checked && !week ? ["unknown", 0]
+    : count(tasks, 0, 0) ? ["cleared", 0] : week ? ["soon", week] : ["free", 0];
+  const lines = LINES[kind](n);
+  return lines[new Date().getDate() % lines.length];
+}
+
+function drawHome() {
+  if (!home) return;
+  const hour = new Date().getHours();
+  $("hub-greeting").textContent = hour < 5 ? "Still up?" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  $("hub-line").textContent = gooseLine();
+  drawTodo();
+  $("hub-notes").replaceChildren(...home.notes.map(n =>
+    el("button", { textContent: n.title, title: n.title, onclick: () => { show("notes"); openNote(n.name); } })));
+  if (!home.notes.length) $("hub-notes").append(el("p", { className: "hint", textContent: "Checklists and summaries Tao saves show up here." }));
+}
+function drawRecentChats() {
+  $("hub-chats").replaceChildren(...state.chats.slice(0, 3).map(c => el("button", { textContent: c.title, title: c.title,
+    onclick: () => { show("chat"); if (c.id !== state.chat.id) send({ type: "open_chat", id: c.id }); } })));
+  if (!state.chats.length) $("hub-chats").append(el("p", { className: "hint", textContent: "Nothing yet. Ask away." }));
+}
+
+function drawTodo() {
+  const { items, checked, busy, problem } = home.todo;
+  $("todo-refresh").disabled = busy;
+  $("todo-refresh").classList.toggle("spin", busy);
+  $("todo-status").textContent = busy ? "Checking Canvas…" : checked ? `Canvas checked ${ago(checked)}` : "";
+  $("todo-problem").hidden = !problem || busy;
+  if (problem) {
+    const login = problem === "login", [text, button] = $("todo-problem").children;
+    text.textContent = login ? "Canvas is logged out, so this may be out of date." : `Couldn't check Canvas. ${problem}`;
+    button.textContent = login ? "Log in to Canvas" : "Try again";
+    button.onclick = () => send({ type: login ? "canvas_login" : "todo_refresh" });
+  }
+  if (editing) return;                                     // don't pull the form out from under you
+  const open = items.filter(t => !t.done && !t.removed), finished = items.filter(t => t.done || t.removed).reverse();
+  const groups = new Map();
+  for (const task of open) groups.set(groupOf(task), [...(groups.get(groupOf(task)) || []), task]);
+  const out = [...groups].flatMap(([name, tasks]) =>
+    [el("h3", { className: name === "Overdue" ? "late" : "", textContent: name }), ...tasks.map(t => drawTask(t, name))]);
+  if (!open.length) out.push(el("p", { className: "empty", textContent: checked ? "All clear. Add something below, or enjoy it."
+    : busy ? "Getting your assignments from Canvas…" : "Your Canvas assignments will show up here, and you can add your own." }));
+  $("todo-list").replaceChildren(...out);
+
+  $("todo-finished").hidden = !finished.length;
+  $("todo-finished").replaceChildren(`${finished.length} done or removed`, icon("chevron"));
+  $("todo-finished").setAttribute("aria-expanded", showFinished);
+  $("todo-finished-list").hidden = !showFinished;
+  $("todo-finished-list").replaceChildren(...finished.map(t => drawTask(t, "Finished")));
+}
+function ago(iso) {
+  const minutes = Math.round((Date.now() - new Date(iso)) / 6e4);
+  return minutes < 1 ? "just now" : minutes < 60 ? `${minutes} min ago` : minutes < 1440 ? `${Math.round(minutes / 60)} hr ago`
+    : `on ${new Date(iso).toLocaleDateString(undefined, SHORT)}`;
+}
+
+function drawTask(task, group) {
+  const row = el("div", { className: `todo${task.done ? " done" : ""}${task.removed ? " removed" : ""}` });
+  row.dataset.id = task.id;
+  const box = el("input", { type: "checkbox", checked: task.done, disabled: task.removed });
+  box.setAttribute("aria-label", `Done: ${task.title}`);
+  box.onchange = () => change(task.id, { done: box.checked });
+  const day = task.due && ["Later", "Overdue", "Finished"].includes(group) ? sayDay(task.due, SHORT) : "";
+  const facts = [task.course, [day, sayTime(task.due)].filter(Boolean).join(", "), task.points ? `${task.points} pts` : "",
+    task.canvas_due && `Canvas says ${sayDay(task.canvas_due, SHORT)}, ${sayTime(task.canvas_due)}`,
+    task.missing && !task.submitted && (task.done ? "not turned in on Canvas" : "missing on Canvas")].filter(Boolean).join(" · ");
+  const text = el("div", { className: "text" },
+    task.url ? el("a", { href: task.url, textContent: task.title, title: "Open in Canvas" }) : el("span", { textContent: task.title }),
+    facts ? el("small", { textContent: facts }) : "");
+  if (task.removed) {
+    row.append(box, text, el("button", { textContent: "Put back", onclick: () => change(task.id, { removed: false }) }));
+  } else {
+    const edit = el("button", { className: "quiet", title: "Edit", onclick: () => editTask(task) }, icon("edit"));
+    edit.setAttribute("aria-label", `Edit: ${task.title}`);
+    row.append(box, text, edit);
+  }
+  return row;
+}
+
+function editTask(task) {
+  if (editing) { editing = null; drawTodo(); }             // closes the one that was open
+  editing = task.id;
+  const row = document.querySelector(`.todo[data-id="${CSS.escape(task.id)}"]`);
+  const title = el("input", { value: task.title, maxLength: 300 }), day = el("input", { type: "date", value: task.due.slice(0, 10) }),
+    time = el("input", { type: "time", value: task.due.slice(11) });
+  title.setAttribute("aria-label", "Task"); day.setAttribute("aria-label", "Due date"); time.setAttribute("aria-label", "Due time");
+  mayBeEmpty(day, "No date"); mayBeEmpty(time, "No time");
+  const close = () => { editing = null; drawTodo(); };
+  const form = el("form", { className: "todo-edit" }, title, day, time,
+    el("div", { className: "bar" },
+      el("button", { type: "button", textContent: "Remove", onclick: () => {
+        close(); change(task.id, { removed: true }); toast("Removed from your list.", () => change(task.id, { removed: false }));
+      } }),
+      el("span", { className: "hint", textContent: task.source === "canvas" ? "Changes stay in Tao, not on Canvas." : "" }),
+      el("button", { type: "button", textContent: "Cancel", onclick: close }),
+      el("button", { className: "primary", textContent: "Save" })));
+  form.onsubmit = event => {
+    event.preventDefault();
+    const due = day.value + (day.value && time.value ? `T${time.value}` : ""), changes = {};
+    if (title.value.trim() && title.value !== task.title) changes.title = title.value;
+    if (due !== task.due) changes.due = due;
+    close();
+    if (Object.keys(changes).length) change(task.id, changes);
+  };
+  form.onkeydown = event => { if (event.key === "Escape") close(); };
+  row.replaceWith(form);
+  title.focus();
+}
+
+const checkNewDue = mayBeEmpty($("todo-new-due"), "No date");
+$("todo-add").onsubmit = event => {
+  event.preventDefault();
+  if (!$("todo-new").value.trim()) return $("todo-new").focus();
+  send({ type: "todo_add", title: $("todo-new").value, due: $("todo-new-due").value });
+  $("todo-new").value = $("todo-new-due").value = "";
+  checkNewDue();
+  $("todo-new").focus();
+};
+$("todo-finished").onclick = () => {
+  showFinished = !showFinished;
+  $("todo-finished").setAttribute("aria-expanded", showFinished);
+  $("todo-finished-list").hidden = !showFinished;
+};
+$("todo-refresh").onclick = () => send({ type: "todo_refresh" });
+
+function askFromHome(text) {
+  if (!text.trim() || !state) return;
+  if (state.busy) return toast("Tao is still busy with the last request.");
+  send({ type: "ask", text: text.trim(), new: true });
+  $("hub-input").value = "";
+  show("chat");
+}
+$("hub-ask").onsubmit = event => { event.preventDefault(); askFromHome($("hub-input").value); };
+$("hub-input").onkeydown = event => { if (event.key === "Enter" && (event.isComposing || event.keyCode === 229)) event.preventDefault(); };
+$("chips").replaceChildren(...STARTERS.filter(s => !["due", "missing"].includes(s.icon)).map(s =>       // the list covers those
+  el("button", { onclick: () => { if (s.ask) askFromHome(s.ask); else { $("hub-input").value = s.start; $("hub-input").focus(); } } }, icon(s.icon), s.short || s.title)));
+// Back from logging in to Canvas, or just back: Tao decides whether it's time to check again.
+window.addEventListener("focus", () => { if (page === "hub") send({ type: "home" }); });
+setInterval(() => { if (page === "hub" && home) { drawHome(); send({ type: "home" }); } }, 5 * 60e3);
 
 // ---------- notes ----------
 function drawNotes(notes) {
@@ -327,5 +515,5 @@ document.addEventListener("keydown", event => {
   if (event.metaKey && event.key === "n") { event.preventDefault(); $("new-chat").click(); }
 });
 
-const ready = () => { send({ type: "ready" }); $("input").focus(); };
+const ready = () => { send({ type: "ready" }); show("hub"); $("hub-input").focus(); };
 if (window.pywebview?.api?.send) ready(); else window.addEventListener("pywebviewready", ready);

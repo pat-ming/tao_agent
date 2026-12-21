@@ -19,3 +19,7 @@ timings.jsonl
 
 # Choices made in the Tao window, like Day or Night
 settings.json
+
+# Your to-do list
+todo.json
+todo.damaged.json

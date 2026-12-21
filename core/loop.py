@@ -7,7 +7,7 @@ from datetime import datetime
 from core.chats import DECLINED, STOPPED
 from core.dispatch import dispatch
 from paths import DATA_DIR
-from registry import TOOL_SCHEMAS, LOOK_TOOLS, describe_call
+from registry import TOOL_SCHEMAS, LOOK_TOOLS, NO_ASK_TOOLS, describe_call
 
 MAX_STEPS = 30              # safety + cost cap: never loop forever (browser tasks take many steps)
 ASK_BEFORE_RUNNING = True   # ask you y/n before every tool that acts (LOOK_TOOLS never ask)
@@ -106,7 +106,7 @@ def _run_steps(history: list[dict], model, ui, timing: dict) -> None:
         else:
             outputs = []
             for block in calls:
-                needs_ok = ASK_BEFORE_RUNNING and block["name"] not in LOOK_TOOLS
+                needs_ok = ASK_BEFORE_RUNNING and block["name"] not in NO_ASK_TOOLS
                 # Stopped or declined tools still get a result: the API rejects a tool call without one.
                 if cancelled():
                     output = STOPPED

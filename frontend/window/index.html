@@ -13,6 +13,9 @@
 <!-- Icons, drawn as lines on a 24px grid. Used as <svg class="icon"><use href="#i-plus"/></svg>. -->
 <svg hidden>
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5.5v-5.5h-5V20H4z"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24"><path d="M5 19l.8-3.8L16 5l3 3L8.8 18.2z"/></symbol>
   <symbol id="i-notes" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9.5 13h6M9.5 17h4"/></symbol>
   <symbol id="i-memory" viewBox="0 0 24 24"><path d="M7 3h10v18l-5-4-5 4z"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></symbol>
@@ -31,6 +34,7 @@
 <nav id="sidebar" aria-label="Tao">
   <button id="new-chat" class="primary"><svg class="icon"><use href="#i-plus"/></svg>New chat</button>
   <div id="pages">
+    <button data-page="hub"><svg class="icon"><use href="#i-home"/></svg>Home</button>
     <button data-page="notes"><svg class="icon"><use href="#i-notes"/></svg>Notes</button>
     <button data-page="memory"><svg class="icon"><use href="#i-memory"/></svg>Memory</button>
     <button data-page="settings"><svg class="icon"><use href="#i-settings"/></svg>Settings</button>
@@ -44,7 +48,43 @@
 </nav>
 
 <main>
-  <section id="chat" class="page">
+  <section id="hub" class="page">
+    <div class="column">
+      <header id="welcome">
+        <div id="hub-sky" aria-hidden="true"><div class="goose" id="hub-goose"></div></div>
+        <div><h1 id="hub-greeting">Hello</h1><p id="hub-line" class="hint"></p></div>
+      </header>
+      <form id="hub-ask" class="ask-box">
+        <input id="hub-input" aria-label="Ask Tao" placeholder="Ask Tao anything" autocomplete="off">
+        <button class="primary send" aria-label="Ask" title="Ask (Return)"><svg class="icon"><use href="#i-send"/></svg></button>
+      </form>
+      <div id="chips"></div>
+
+      <section class="card" aria-labelledby="todo-title">
+        <div class="bar">
+          <h2 id="todo-title">To do</h2>
+          <span id="todo-status" class="hint"></span>
+          <button id="todo-refresh" class="quiet" aria-label="Check Canvas now" title="Check Canvas now"><svg class="icon"><use href="#i-refresh"/></svg></button>
+        </div>
+        <div id="todo-problem" hidden><span></span><button></button></div>
+        <div id="todo-list"></div>
+        <form id="todo-add">
+          <input id="todo-new" aria-label="New task" placeholder="Add your own task" autocomplete="off" maxlength="300">
+          <input id="todo-new-due" type="date" aria-label="Due date (optional)">
+          <button>Add</button>
+        </form>
+        <button id="todo-finished" class="toggle" hidden><span></span></button>
+        <div id="todo-finished-list" hidden></div>
+      </section>
+
+      <div id="recent">
+        <section class="card"><h2>Recent chats</h2><div id="hub-chats" class="links"></div></section>
+        <section class="card"><h2>Recent notes</h2><div id="hub-notes" class="links"></div></section>
+      </div>
+    </div>
+  </section>
+
+  <section id="chat" class="page" hidden>
     <div id="scroll">
       <div id="home" class="column">
         <div id="sky" aria-hidden="true"><div id="orb"></div><div class="goose" id="home-goose"></div></div>

@@ -18,6 +18,10 @@ Tao lives on your desktop as a goose. Click it to ask for something; right-click
 Right-click Tao → **Open Tao**. The goose is still the default: closing the window leaves it on your desktop,
 and both share one live chat. Ask in the window and the goose gets to work; approve from whichever is closer.
 
+- **Home:** opens first. Your to-do list, a box to ask Tao anything (each question starts a new chat), and recent chats and notes.
+  The list (`todo.py`) starts from what Canvas says is due and checks again when it's over 30 minutes old. Add your own tasks,
+  and rename, move, tick or remove any of them; your changes survive the next check. Nothing is ever changed on Canvas:
+  ticking an assignment doesn't turn it in. You can also ask Tao to change the list. The goose's lines are `LINES` in `app.js`.
 - **Chat:** replies can be long here (tables, code, lists), and every action Tao took is listed. **Stop** stops at the next safe point.
 - **Starters:** what's due, missing work, grades, announcements, explain something, quiz me. Edit `STARTERS` in `frontend/window/app.js`.
 - **Notes:** everything `save_note` saved. Checkboxes can be ticked, and that changes the file.
@@ -34,7 +38,7 @@ How it fits together:
 - Chats are saved in `chats/` (gitignored, readable only by you). They include what Tao read on web pages, such as grades. Delete one with the × next to it.
 - `paths.py` decides where chats and memory go: this folder when run from source, `~/Library/Application Support/Tao` in a packaged app.
 
-`python tests/test_session.py` tests the shared parts without using the API.
+`python tests/test_session.py` tests the shared parts without using the API, and `python tests/test_todo.py` the to-do list.
 
 ## Study helper (in progress)
 

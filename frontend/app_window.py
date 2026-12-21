@@ -12,12 +12,15 @@ import queue
 import subprocess
 import sys
 import threading
+from datetime import datetime, timedelta
 
 import core.loop
 import memory
 import notes
 import settings
+import todo
 import tools
+from canvas_tools import SITE
 from paths import PACKAGED, SOURCE_DIR
 from skill_loader import list_skills
 
@@ -32,7 +35,9 @@ class AppWindow:
         self.outbox = None
         self.lock = threading.Lock()
         self.state_queued = False
+        self.logging_in = None                   # when you clicked "Log in to Canvas"
         session.listeners.append(lambda kind, payload: self.send_state())
+        todo.listeners.append(self.send_home)
         tools.shows_notes = lambda: self.is_open() and session.surface == "window"
 
     def is_open(self) -> bool:
@@ -69,6 +74,18 @@ class AppWindow:
             self.state_queued = True
         self.send(STATE)
 
+    def send_home(self) -> None:
+        if self.is_open():
+            self.send({"type": "home", "todo": todo.view(), "notes": notes.list_notes()[:3]})
+
+    def check_canvas(self) -> None:
+        """Home is on screen: check Canvas if the list is getting old, or if you've just been to log in.
+        Not if Chrome is closed: starting it unasked would be rude. The refresh button does start it."""
+        logging_in = self.logging_in and datetime.now() - self.logging_in < timedelta(minutes=10)
+        retry = logging_in and todo.status["problem"] == "login"
+        if (retry or todo.is_stale()) and tools.is_running("Google Chrome"):
+            todo.refresh_in_background()
+
     def write(self, process, outbox) -> None:
         while process.poll() is None:
             try:
@@ -104,7 +121,9 @@ class AppWindow:
                        "skills": [{k: s[k] for k in ("name", "description")} for s in list_skills()],
                        "memory_limit": memory.MAX_CHARS, "theme": settings.load()["theme"]})
             self.send_state()
-        elif kind == "ask":
+        elif kind == "ask":                      # "new": asked from Home, so it gets a chat of its own
+            if message.get("new") and not session.busy and session.chat["messages"]:
+                session.switch_to(None)
             if not session.ask(message["text"], "window"):
                 self.send({"type": "unsent", "text": message["text"]})
         elif kind == "stop":
@@ -117,6 +136,18 @@ class AppWindow:
         elif kind == "delete_chat":
             if not session.delete(message["id"]):
                 self.send({"type": "toast", "text": "Tao is still working in this chat. Stop it first."})
+        elif kind == "home":
+            self.send_home()
+            self.check_canvas()
+        elif kind == "todo_add":
+            todo.add(message["title"], message.get("due", ""))
+        elif kind == "todo_change":
+            todo.change(message["id"], **message["changes"])
+        elif kind == "todo_refresh":
+            todo.refresh_in_background()
+        elif kind == "canvas_login":
+            self.logging_in = datetime.now()
+            tools.open_url(SITE, in_front=True)
         elif kind == "list_notes":
             self.send({"type": "notes", "notes": notes.list_notes()})
         elif kind == "open_note":
