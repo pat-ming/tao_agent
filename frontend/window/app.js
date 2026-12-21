@@ -127,14 +127,14 @@ function drawTranscript() {
   if (!items.length) greet();
   $("home").hidden = items.length > 0 || state.busy;
   const out = [];
-  let steps = null;                                        // steps in a row share one list
-  for (const item of items) {
-    if (item.kind === "step") {
-      if (!steps) out.push(steps = el("ul", { className: "steps" }));
-      steps.append(drawStep(item));
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item.kind === "step") {                            // steps in a row share one box
+      const first = i;
+      while (items[i + 1]?.kind === "step") i++;
+      out.push(drawSteps(items.slice(first, i + 1), `${state.chat.id}/${first}`));
       continue;
     }
-    steps = null;
     out.push(item.kind === "user" ? el("div", { className: "you", textContent: item.text })
                                   : el("div", { className: "prose" }, markdown(item.text)));
   }
@@ -148,11 +148,55 @@ function drawTranscript() {
   $("transcript").replaceChildren(...out);
 }
 
+const STEP_COUNTS = { failed: "didn't work", declined: "declined", stopped: "stopped" };   // "1 didn't work"
 const STEP_WORDS = { failed: "Didn't work", declined: "You said no", stopped: "Stopped" };
-function drawStep(step) {
-  const row = el("li", { className: step.status }, el("span", { className: "label", textContent: step.label[0].toUpperCase() + step.label.slice(1) }));
+const opened = new Set();                                  // step lists you've opened: the page is redrawn all the time
+
+// What Tao did, folded into one line: the step it's on while it works, then how many there were.
+// Anything that didn't work, and any note it saved, shows without opening the list.
+function drawSteps(steps, key) {
+  const box = el("div", { className: "steps" });
+  const running = steps.find(s => s.status === "running");
+  const rows = [];
+  for (const step of steps) {                              // the same step several times in a row is one row
+    const last = rows.at(-1);
+    if (last && last.step.label === step.label && last.step.status === step.status && !step.note) last.times++;
+    else rows.push({ step, times: 1 });
+  }
+  if (rows.length === 1) {
+    box.append(el("ul", {}, drawStep(rows[0].step, rows[0].times)));
+  } else {
+    const chevron = icon("chevron");
+    const toggle = el("button", { className: "toggle" },
+      el("span", { className: "label", textContent: running ? stepLabel(running) : `${steps.length} steps` }),
+      ...Object.entries(STEP_COUNTS).flatMap(([status, words]) => {
+        const count = steps.filter(s => s.status === status).length;
+        return count ? [el("span", { className: `outcome ${status}`, textContent: `${count} ${words}` })] : [];
+      }), chevron);
+    const list = el("ul", {}, ...rows.map(row => drawStep(row.step, row.times)));
+    const set = open => { list.hidden = !open; toggle.setAttribute("aria-expanded", open); };
+    toggle.onclick = () => {
+      if (!opened.delete(key)) opened.add(key);
+      set(opened.has(key));
+    };
+    set(opened.has(key));
+    box.append(toggle, list);
+  }
+  const notes = steps.filter(s => s.note).map(s =>
+    el("button", { textContent: "Open note", onclick: () => { show("notes"); openNote(s.note); } }));
+  if (notes.length) box.append(el("div", { className: "saved" }, ...notes));
+  return box;
+}
+
+// Long web addresses are cut to the site; hover to see the whole thing.
+const stepLabel = step => {
+  const label = step.label.replace(/https?:\/\/([^\s/]+)\/\S+/g, "$1");
+  return label[0].toUpperCase() + label.slice(1);
+};
+function drawStep(step, times) {
+  const row = el("li", { className: step.status },
+    el("span", { className: "label", textContent: stepLabel(step) + (times > 1 ? ` ×${times}` : ""), title: step.label }));
   if (STEP_WORDS[step.status]) row.append(el("span", { className: "outcome", textContent: STEP_WORDS[step.status] }));
-  if (step.note) row.append(el("button", { textContent: "Open note", onclick: () => { show("notes"); openNote(step.note); } }));
   return row;
 }
 

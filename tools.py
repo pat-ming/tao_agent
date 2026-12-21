@@ -4,6 +4,8 @@ import re
 from datetime import date
 from pathlib import Path
 
+from focus import keep_front
+
 # --- HELPERS ---
 # Runs a command and returns (returncode, stdout, stderr), with stdout/stderr stripped.
 # returncode is success signal (0 = success, nonzero is failure)
@@ -91,13 +93,30 @@ def list_windows() -> list[str]:
     return [window_id.strip() for window_id in window_ids.split(",")]
 
 # --- BROWSER THINGS ---
+def opens_in_chrome(url: str) -> bool:
+    """Is Chrome the default browser?"""
+    from AppKit import NSURL, NSWorkspace
+    link = NSURL.URLWithString_(url)
+    app = link and NSWorkspace.sharedWorkspace().URLForApplicationToOpenURL_(link)
+    return bool(app) and app.lastPathComponent() == "Google Chrome.app"
+
 # opens a url, ex: https://overleaf.com
-# background=True passes -g to `open`, so the browser doesn't come to the front.
-def open_url(url: str, background: bool = False) -> str:
-    returncode, _, stderr = run_subprocess("open", (["-g"] if background else []) + [url])
+# Behind the user's work unless in_front. `open -g` isn't enough for Chrome: it comes forward and switches tabs anyway.
+def open_url(url: str, in_front: bool = False) -> str:
+    if in_front:
+        returncode, _, stderr = run_subprocess("open", [url])
+    elif url.startswith(("http://", "https://")) and opens_in_chrome(url):
+        from browser import new_background_tab      # browser.py imports this file
+        try:
+            returncode, _, stderr = new_background_tab(url)
+        except RuntimeError as e:
+            return f"Failed to open {url}: {e}"
+    else:
+        with keep_front():
+            returncode, _, stderr = run_subprocess("open", ["-g", url])
     if returncode != 0:
         return f"Failed to open {url}: {describe_failure(stderr, returncode)}"
-    return f"Opened {url}{' in the background' if background else ''}."
+    return f"Opened {url}{'' if in_front else ' in the background'}."
 
 def describe_tabs() -> str:
     try:
@@ -166,12 +185,12 @@ def close_tabs(tab_ids: list[str]) -> str:
 
 # --- APPLICATIONS ---
 # opens an app, ex: Spotify, Lunar Client, etc. 
-# background=True passes -g to `open`, so the app doesn't come to the front.
-def open_app(app: str, background: bool = False) -> str:
-    returncode, _, stderr = run_subprocess("open", (["-g"] if background else []) + ["-a", app])
+# Behind the user's work unless in_front, like open_url.
+def open_app(app: str, in_front: bool = False) -> str:
+    returncode, _, stderr = run_subprocess("open", ([] if in_front else ["-g"]) + ["-a", app])
     if returncode != 0:
         return f"Failed to open {app}: {describe_failure(stderr, returncode)}"
-    return f"Opened {app}{' in the background' if background else ''}."
+    return f"Opened {app}{'' if in_front else ' in the background'}."
 
 QUIT_SCRIPT = """
 on run argv
@@ -246,11 +265,11 @@ def save_note(title: str, content: str) -> str:
         return f"Failed to save note: {e}"
     if shows_notes():
         return f"Saved {path}. The user has a button to open it in the Tao window."
-    # Open it for the user: in their default app for .md files, or TextEdit (-e) if there is none.
-    returncode, _, _ = run_subprocess("open", [str(path)])
+    # Open it behind the user's work: in their default app for .md files, or TextEdit (-e) if there is none.
+    returncode, _, _ = run_subprocess("open", ["-g", str(path)])
     if returncode != 0:
-        run_subprocess("open", ["-e", str(path)])
-    return f"Saved and opened {path}."
+        run_subprocess("open", ["-g", "-e", str(path)])
+    return f"Saved {path} and opened it in the background."
 
 if __name__ == "__main__":
     pass

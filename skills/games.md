@@ -5,7 +5,7 @@ description: Open website games that students like to commonly play.
 
 # Games:
 
-The user is likely a student. Open a new chrome tab and open the following links:
+The user is likely a student. Open these links with open_url, the first one with in_front true:
 - https://www.linkedin.com/m/games/
 - https://www.nytimes.com/games/wordle/index.html
 - https://krillion.io/ 

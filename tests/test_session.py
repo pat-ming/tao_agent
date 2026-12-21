@@ -26,7 +26,7 @@ tools.NOTES_DIR = TMP / "notes"
 import core.loop
 core.loop.TIMINGS_FILE = TMP / "timings.jsonl"
 ran = []
-registry.FUNCTIONS["open_app"] = lambda app, background=False: ran.append(app) or f"Opened {app}."
+registry.FUNCTIONS["open_app"] = lambda app, in_front=False: ran.append(app) or f"Opened {app}."
 
 
 def say(text):
@@ -60,15 +60,15 @@ def test_approve_and_decline():
     wait(lambda: session.pending)
     first = session.pending["id"]
     assert not session.switch_to(None) and not session.delete(session.chat["id"])
-    assert steps(session) == [("open Notes", "running"), ("open Mail", "running")]
+    assert steps(session) == [("open Notes in the background", "running"), ("open Mail in the background", "running")]
     session.answer(first, True)
     wait(lambda: session.pending and session.pending["id"] != first)
-    assert steps(session)[0] == ("open Notes", "done")
+    assert steps(session)[0] == ("open Notes in the background", "done")
     session.answer(first, True)                   # a late click on the old question must not approve the new one
     assert session.pending
     session.answer(session.pending["id"], False)
     wait(lambda: not session.busy)
-    assert ran == ["Notes"] and steps(session)[1] == ("open Mail", "declined")
+    assert ran == ["Notes"] and steps(session)[1] == ("open Mail in the background", "declined")
     check_history(session.chat["messages"])
 
 
@@ -101,6 +101,28 @@ def test_chats_survive_restart():
         assert False, "should refuse"
     except ValueError:
         pass
+
+
+def test_users_app_stays_in_front():
+    import focus
+    chrome, editor = (1, "com.google.Chrome"), (2, "com.microsoft.VSCode")
+    front, moves = [editor], []
+    real = focus.front_app, focus.bring_back
+    focus.front_app = lambda: front[0]
+    focus.bring_back = lambda app: (moves.append(app), front.__setitem__(0, app))
+    try:
+        with focus.keep_front():
+            front[0] = chrome                       # the new tab pulls Chrome forward
+            time.sleep(0.1)
+            assert front[0] == editor
+            front[0] = chrome                       # then the user goes there: leave them alone
+            time.sleep(0.1)
+        assert front[0] == chrome and moves == [editor]
+        with focus.keep_front():                    # already in Chrome: nothing to put back
+            pass
+        assert moves == [editor]
+    finally:
+        focus.front_app, focus.bring_back = real
 
 
 def test_theme_is_remembered():

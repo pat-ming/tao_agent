@@ -6,11 +6,11 @@ from skill_loader import read_skill
 from canvas_tools import canvas_due, canvas_announcements
 from study.tools import course_search, course_topics
 
-BACKGROUND_PROPERTY = {
+IN_FRONT_PROPERTY = {
     "type": "boolean",
-    "description": "Set background to true when opening several things at once (except the one the user "
-                   "should look at first), or when the user is busy and didn't ask to see it. Leave it false "
-                   "when the user asked to see or use the thing.",
+    "description": "Default false: it opens behind what the user is doing, without interrupting them. Set true only "
+                   "when they asked to see or use it now (\"open YouTube\", \"show me my grades page\"). If they asked for "
+                   "several things, set it on the first only.",
 }
 TAB_ID_PROPERTY = {"type": "string", "description": "Tab id from describe_tabs or open_tab"}
 ELEMENT_PROPERTY = {"type": "integer", "description": "Element [number] from the latest read_page of this tab"}
@@ -76,7 +76,7 @@ TOOL_SCHEMAS = [
             "type": "object",
             "properties": {
                 "url": {"type": "string", "description": "Full URL, e.g. https://www.overleaf.com"},
-                "background": BACKGROUND_PROPERTY,
+                "in_front": IN_FRONT_PROPERTY,
             },
             "required": ["url"],
         },
@@ -89,7 +89,7 @@ TOOL_SCHEMAS = [
             "type": "object",
             "properties": {
                 "app": {"type": "string", "description": "Exact application name"},
-                "background": BACKGROUND_PROPERTY,
+                "in_front": IN_FRONT_PROPERTY,
             },
             "required": ["app"],
         },
@@ -137,7 +137,7 @@ TOOL_SCHEMAS = [
         "name": "open_tab",
         "description": "Open a Chrome tab that you will work in yourself (read, click, type). Opens in the "
                        "background, waits for the page to load, and returns its tab id for the other browser "
-                       "tools. If Chrome isn't running it will be launched and may come to the front.",
+                       "tools. Reuse one tab with navigate instead of opening a new one for each page.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -326,12 +326,12 @@ def short(text: str, limit: int = 60) -> str:
     text = str(text)
     return text if len(text) <= limit else text[:limit - 1] + "…"
 
-def in_background(background: bool) -> str:
-    return " (in background)" if background else ""
+def where_to(in_front: bool) -> str:
+    return "" if in_front else " in the background"
 
 FRIENDLY = {
-    "open_app": lambda app, background=False: f"open {app}{in_background(background)}",
-    "open_url": lambda url, background=False: f"open {url}{in_background(background)}",
+    "open_app": lambda app, in_front=False: f"open {app}{where_to(in_front)}",
+    "open_url": lambda url, in_front=False: f"open {url}{where_to(in_front)}",
     "quit_app": "quit {app}",
     "speak": 'say "{speech}"',
     "list_open_apps": "look at your open apps",

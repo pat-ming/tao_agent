@@ -15,6 +15,7 @@ import re
 import time
 from pathlib import Path
 
+from focus import keep_front
 from tools import run_applescript, run_subprocess, describe_failure, is_running
 
 CHROME = "Google Chrome"
@@ -267,13 +268,18 @@ on run argv
     end tell
 end run
 """
+def new_background_tab(url: str) -> tuple[int, str, str]:
+    """Open a tab without taking the user out of their app or off their current tab."""
+    with keep_front():
+        launch_chrome()
+        return run_applescript(OPEN_TAB_SCRIPT, [url])
+
 def open_tab(url: str) -> str:
     try:
         url = check_url(url)
-        launch_chrome()
+        returncode, stdout, stderr = new_background_tab(url)
     except RuntimeError as e:
         return f"Failed to open tab: {e}"
-    returncode, stdout, stderr = run_applescript(OPEN_TAB_SCRIPT, [url])
     if returncode != 0:
         return f"Failed to open tab: {describe_failure(stderr, returncode)}"
     tab_id = stdout.strip()
@@ -303,6 +309,18 @@ on run argv
     end tell
 end run
 """
+def go_to(tab_id: str, data: list[str]) -> tuple[int, str]:
+    """Setting a tab's address through AppleScript brings Chrome forward; the page changing its own doesn't."""
+    if data[1] == "url":
+        try:
+            run_js(tab_id, "location.href = args.url; return true;", {"url": data[2]})
+            return 0, ""
+        except RuntimeError:
+            pass                      # Chrome's own pages don't run scripts
+    with keep_front():
+        returncode, _, stderr = run_applescript(NAVIGATE_SCRIPT, data)
+    return returncode, stderr
+
 def navigate(tab_id: str, url: str | None = None, action: str | None = None) -> str:
     try:
         require_chrome()
@@ -318,7 +336,7 @@ def navigate(tab_id: str, url: str | None = None, action: str | None = None) -> 
     except RuntimeError as e:
         return f"Failed to navigate: {e}"
 
-    returncode, _, stderr = run_applescript(NAVIGATE_SCRIPT, data)
+    returncode, stderr = go_to(tab_id, data)
     if returncode != 0:
         return f"Failed to navigate tab {tab_id}: {describe_failure(stderr, returncode)}"
     LABEL_CACHE.pop(tab_id, None)     # it's a new page: the old element numbers mean nothing now

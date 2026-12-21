@@ -86,15 +86,15 @@ Helper functions: (Low-level. Not to be accessed by the Agent)
 - `list_windows` lists open Chrome windows.
 
 AI Functions: (High-level functions which can be used by the Agent)
-- `open_url` opens a url for you to look at. `background=True` keeps the browser behind other windows.
+- `open_url` opens a url behind what you're doing. `in_front=True` brings it forward, for when you asked to see it.
 - `describe_tabs` outputs a structured description of windows and which tabs they have.
 - `close_tabs` closes Chrome tabs by id (ids come from `describe_tabs`).
-- `open_app` opens an application. `background=True` keeps it from coming to the front.
+- `open_app` opens an application, the same way.
 - `quit_app` quits an application.
 - `list_open_apps` lists every open app.
 - `list_installed_apps` lists every installed app.
 - `speak` speaks uses Mac TTS.
-- `save_note` saves a Markdown note to `~/Documents/Tao Notes/` and opens it. It's for results too long for the bubble.
+- `save_note` saves a Markdown note to `~/Documents/Tao Notes/` and opens it in the background. It's for results too long for the bubble.
 - `read_skill` loads one of the guides in `skills/`.
 - `canvas_due` and `canvas_announcements` (`canvas_tools.py`) do the two most common Canvas jobs in one step, through a
   background tab that's kept open for 10 minutes so the next request doesn't wait for a new one.
@@ -109,7 +109,8 @@ the same time. Each request's timing (model, tools, steps) is appended to `timin
 Tao can work inside Chrome tabs by itself, in the background: open a tab, go somewhere, read the page, click, type.
 They're generic on purpose, so a Canvas agent can be built on top later.
 
-- `open_tab` opens a background tab Tao will work in, and returns its tab id. Your current tab stays active.
+- `open_tab` opens a background tab Tao will work in, and returns its tab id. Your current tab stays active, and if Chrome
+  jumps in front of the app you're using, `focus.py` puts your app straight back (you may see a flicker).
 - `navigate` goes to a URL, or back / forward / reload, in a tab, then waits for the page to load.
 - `read_page` returns the title, URL, headings, visible text (3000 characters at a time) and numbered elements like `[4] button "Submit"`.
 - `click`, `type_text` and `press_key` act on the elements from the latest `read_page`.

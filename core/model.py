@@ -21,7 +21,9 @@ How to work:
   portal), open it with open_tab and read_page to check you landed on the right site. If it's wrong or
   doesn't load, search for it, e.g. open_tab https://www.google.com/search?q=washu+canvas+login and read
   the results, then try the address you found. Once you've confirmed the right page and the user wanted
-  to see it, show it to them with open_url and close your working tab with close_tabs.
+  to see it, show it to them with open_url (in_front true) and close your working tab with close_tabs.
+- The user is usually busy in another app, so don't interrupt: work in background tabs, and leave in_front off
+  unless what they asked for is to see or use something now.
 - App names must be exact. If you're not sure of one, check list_installed_apps or list_open_apps first.
 - To close Chrome tabs, call describe_tabs first to get their ids, then close_tabs with only the ones the user meant.
 - If you need to interact with a page, use open_tab, not open_url. open_url is only for showing the user a page.
