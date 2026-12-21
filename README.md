@@ -22,6 +22,7 @@ and both share one live chat. Ask in the window and the goose gets to work; appr
 - **Starters:** what's due, missing work, grades, announcements, explain something, quiz me. Edit `STARTERS` in `frontend/window/app.js`.
 - **Notes:** everything `save_note` saved. Checkboxes can be ticked, and that changes the file.
 - **Memory:** read and edit what Tao has learned about you.
+- **Day and Night:** the switch at the bottom left. Tao remembers it in `settings.json`. Both are WashU Red and shades of it, set at the top of `frontend/window/style.css`.
 - **Settings:** turn "Ask before acting" off until Tao restarts, and see its skills.
 
 How it fits together:

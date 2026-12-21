@@ -6,12 +6,12 @@ const send = message => window.pywebview.api.send(JSON.stringify(message));
 
 // What a student opens Tao for. `ask` goes straight to Tao; `start` is for you to finish.
 const STARTERS = [
-  { title: "What's due this week", ask: "What's due this week? Save it as a checklist, grouped by day." },
-  { title: "Find missing work", ask: "Am I missing any assignments? Check all my courses." },
-  { title: "Check my grades", ask: "How are my grades looking in each course?" },
-  { title: "Catch up on announcements", ask: "Summarize this week's announcements from my courses." },
-  { title: "Explain a concept…", start: "Explain this to me step by step, with an example: " },
-  { title: "Quiz me…", start: "Quiz me one question at a time, and tell me what I got wrong, on: " },
+  { icon: "due", title: "What's due this week", ask: "What's due this week? Save it as a checklist, grouped by day." },
+  { icon: "missing", title: "Find missing work", ask: "Am I missing any assignments? Check all my courses." },
+  { icon: "grades", title: "Check my grades", ask: "How are my grades looking in each course?" },
+  { icon: "news", title: "Catch up on announcements", ask: "Summarize this week's announcements from my courses." },
+  { icon: "explain", title: "Explain a concept…", start: "Explain this to me step by step, with an example: " },
+  { icon: "quiz", title: "Quiz me…", start: "Quiz me one question at a time, and tell me what I got wrong, on: " },
 ];
 
 let state = null;          // the latest state from Tao
@@ -30,9 +30,10 @@ function receive(message) {
       memoryLimit = m.memory_limit;
       document.documentElement.style.setProperty("--sheet", `url(${m.png})`);
       $("skills").replaceChildren(...m.skills.flatMap(s => [el("dt", { textContent: s.name }), el("dd", { textContent: s.description })]));
-      pose($("home-goose"), "idle_down", 2);
+      pose($("home-goose"), "idle_down", 2.5);
+      setTheme(m.theme);
     },
-    state(m) { state = m; draw(); },
+    state(m) { state = m; setTheme(m.theme); draw(); },
     unsent(m) { if (!$("input").value) fill(m.text); toast("Tao is still busy with the last request."); },
     notes(m) { drawNotes(m.notes); },
     note(m) { if (m.name === note) drawNote(m.text); },
@@ -56,6 +57,22 @@ function pose(node, name, scale) {
     `animation-timing-function:steps(${frames})`;
 }
 const sheet_columns = () => Math.max(...Object.values(sheet.animations).map(a => a.frames));
+
+// ---------- day and night ----------
+let theme = null;
+function setTheme(name) {
+  if (name === theme) return;
+  theme = document.documentElement.dataset.theme = name;
+  for (const button of $("theme").children) button.setAttribute("aria-pressed", button.dataset.themeChoice === name);
+  $("sky").classList.remove("rise");
+  void $("sky").offsetWidth;                               // restarts the animation: the new sun or moon comes up
+  $("sky").classList.add("rise");
+}
+function greet() {
+  const hour = new Date().getHours();
+  $("greeting").textContent = hour < 5 ? "It's late. What's left?" : hour < 12 ? "Morning. What are we working on?"
+    : hour < 22 ? "What are we working on?" : "Late one tonight. What are we working on?";
+}
 
 // ---------- drawing ----------
 function draw() {
@@ -96,10 +113,18 @@ function draw() {
   $("send").hidden = busy;
   $("ask-first").checked = state.ask_first;
 }
+function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "icon");
+  svg.append(document.createElementNS("http://www.w3.org/2000/svg", "use"));
+  svg.firstChild.setAttribute("href", `#i-${name}`);
+  return svg;
+}
 const follows = () => $("scroll").scrollHeight - $("scroll").scrollTop - $("scroll").clientHeight < 200;
 
 function drawTranscript() {
   const { items } = state.chat;
+  if (!items.length) greet();
   $("home").hidden = items.length > 0 || state.busy;
   const out = [];
   let steps = null;                                        // steps in a row share one list
@@ -180,7 +205,7 @@ function ask(text) {
 }
 
 $("starters").replaceChildren(...STARTERS.map(s =>
-  el("button", { textContent: s.title, onclick: () => s.ask ? ask(s.ask) : fill(s.start) })));
+  el("button", { onclick: () => s.ask ? ask(s.ask) : fill(s.start) }, icon(s.icon), s.title)));
 $("input").oninput = grow;
 $("input").onkeydown = event => {
   // isComposing: Return is also how you pick a word when typing Chinese, Japanese, ...
@@ -241,6 +266,10 @@ $("memory-save").onclick = () => send({ type: "save_memory", text: $("memory-tex
 // ---------- everything else ----------
 $("new-chat").onclick = () => { show("chat"); if (state?.chat.items.length) send({ type: "open_chat", id: null }); };
 for (const button of $("pages").children) button.onclick = () => show(button.dataset.page);
+for (const button of $("theme").children) button.onclick = () => {
+  setTheme(button.dataset.themeChoice);
+  send({ type: "set_theme", theme });
+};
 $("ask-first").onchange = () => send({ type: "set_ask_first", on: $("ask-first").checked });
 
 document.addEventListener("click", event => {              // links open in your browser, not in here

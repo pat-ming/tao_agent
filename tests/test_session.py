@@ -13,12 +13,14 @@ import core.chats
 import memory
 import notes
 import registry
+import settings
 import tools
 from core.model import FakeModel
 from core.session import Session
 
 TMP = Path(tempfile.mkdtemp())
 core.chats.CHATS_DIR = TMP / "chats"
+settings.PATH = TMP / "settings.json"
 memory.MEMORY_FILE = TMP / "memory" / "user.md"
 tools.NOTES_DIR = TMP / "notes"
 import core.loop
@@ -96,6 +98,20 @@ def test_chats_survive_restart():
     assert not core.chats.chat_path(chat_id).exists() and again.chat["messages"] == []
     try:
         again.switch_to("../memory/user")
+        assert False, "should refuse"
+    except ValueError:
+        pass
+
+
+def test_theme_is_remembered():
+    assert settings.load() == {"theme": "night"}, "night until you choose"
+    settings.save("theme", "day")
+    assert settings.load()["theme"] == "day"
+    for bad in ('{"theme": "neon"}', "[]", "not json"):
+        settings.PATH.write_text(bad)
+        assert settings.load()["theme"] == "night"
+    try:
+        settings.save("theme", "neon")
         assert False, "should refuse"
     except ValueError:
         pass

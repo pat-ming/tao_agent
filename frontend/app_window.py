@@ -16,6 +16,7 @@ import threading
 import core.loop
 import memory
 import notes
+import settings
 import tools
 from paths import PACKAGED, SOURCE_DIR
 from skill_loader import list_skills
@@ -77,7 +78,8 @@ class AppWindow:
             if message is STATE:
                 with self.lock:
                     self.state_queued = False
-                message = {"type": "state", "ask_first": core.loop.ASK_BEFORE_RUNNING, **self.session.snapshot()}
+                message = {"type": "state", "ask_first": core.loop.ASK_BEFORE_RUNNING,
+                           "theme": settings.load()["theme"], **self.session.snapshot()}
             try:
                 process.stdin.write(json.dumps(message) + "\n")
                 process.stdin.flush()
@@ -100,7 +102,7 @@ class AppWindow:
             png = base64.b64encode(SHEET.with_suffix(".png").read_bytes()).decode()
             self.send({"type": "hello", "sheet": meta, "png": f"data:image/png;base64,{png}",
                        "skills": [{k: s[k] for k in ("name", "description")} for s in list_skills()],
-                       "memory_limit": memory.MAX_CHARS})
+                       "memory_limit": memory.MAX_CHARS, "theme": settings.load()["theme"]})
             self.send_state()
         elif kind == "ask":
             if not session.ask(message["text"], "window"):
@@ -133,6 +135,9 @@ class AppWindow:
             self.send({"type": "memory_saved", "ok": saved, "text": memory.load_memory()})
         elif kind == "set_ask_first":
             core.loop.ASK_BEFORE_RUNNING = message["on"] is True
+            self.send_state()
+        elif kind == "set_theme":
+            settings.save("theme", message["theme"])
             self.send_state()
         elif kind == "open_link":
             if message["url"].startswith(("https://", "http://")):

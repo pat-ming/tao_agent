@@ -11,13 +11,32 @@ import sys
 import threading
 
 import AppKit
+import Quartz  # noqa: F401  (teaches PyObjC about CGColor)
 import webview
 from PIL import Image
 
+import settings
 from paths import SOURCE_DIR
 
 PAGE = SOURCE_DIR / "frontend" / "window" / "index.html"
 SHEET = SOURCE_DIR / "out" / "tao_goose_sheet.png"
+TITLE_BAR = {"night": "#14090c", "day": "#fff8f6"}      # --base in style.css, so the bar runs into the page
+
+
+def paint_title_bar(window, theme: str) -> None:
+    def paint():
+        red, green, blue = (int(TITLE_BAR[theme][i:i + 2], 16) / 255 for i in (1, 3, 5))
+        window.native.setTitlebarAppearsTransparent_(True)
+        window.native.setTitleVisibility_(AppKit.NSWindowTitleHidden)
+        window.native.setAppearance_(AppKit.NSAppearance.appearanceNamed_(
+            AppKit.NSAppearanceNameDarkAqua if theme == "night" else AppKit.NSAppearanceNameAqua))
+        color = AppKit.NSColor.colorWithSRGBRed_green_blue_alpha_(red, green, blue, 1)
+        window.native.setBackgroundColor_(color)
+        # The bar paints its own gray over the window's color, so it needs the color too.
+        bar = window.native.standardWindowButton_(AppKit.NSWindowCloseButton).superview()
+        bar.setWantsLayer_(True)
+        bar.layer().setBackgroundColor_(color.CGColor())
+    AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(paint)
 
 
 class Api:
@@ -26,10 +45,14 @@ class Api:
     def __init__(self, pipe):
         self._pipe = pipe                        # underscore: pywebview exposes everything else to the page
         self._lock = threading.Lock()
+        self._window = None
 
     def send(self, text: str) -> None:
+        message = json.loads(text)
+        if message.get("type") == "set_theme" and message.get("theme") in TITLE_BAR:
+            paint_title_bar(self._window, message["theme"])
         with self._lock:
-            self._pipe.write(json.dumps(json.loads(text)) + "\n")     # one line, and valid JSON
+            self._pipe.write(json.dumps(message) + "\n")               # one line, and valid JSON
             self._pipe.flush()
 
 
@@ -47,8 +70,11 @@ def look_like_tao() -> None:
 def run() -> None:
     pipe, sys.stdout = sys.stdout, sys.stderr    # stray prints must not end up among the messages
     look_like_tao()
-    window = webview.create_window("Tao", PAGE.as_uri(), js_api=Api(pipe), width=1000, height=720,
-                                   min_size=(560, 440), text_select=True)
+    api, theme = Api(pipe), settings.load()["theme"]
+    window = webview.create_window("Tao", PAGE.as_uri(), js_api=api, width=1000, height=720,
+                                   min_size=(560, 440), text_select=True, background_color=TITLE_BAR[theme])
+    api._window = window
+    window.events.shown += lambda: paint_title_bar(window, theme)
 
     def bring_forward() -> None:
         window.restore()

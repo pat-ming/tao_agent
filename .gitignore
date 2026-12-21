@@ -16,3 +16,6 @@ courses/
 
 # How long each request took (core/loop.py): personal, stays on this Mac
 timings.jsonl
+
+# Choices made in the Tao window, like Day or Night
+settings.json

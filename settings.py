@@ -1,0 +1,24 @@
+# settings.py
+# Choices that should survive a restart, in one small file. For now that's the Tao window's theme.
+import json
+
+from paths import DATA_DIR, write_private
+
+PATH = DATA_DIR / "settings.json"
+CHOICES = {"theme": ("night", "day")}        # the first of each is the default
+
+
+def load() -> dict:
+    try:
+        saved = json.loads(PATH.read_text())
+    except (OSError, ValueError):
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+    return {name: saved[name] if saved.get(name) in options else options[0] for name, options in CHOICES.items()}
+
+
+def save(name: str, value: str) -> None:
+    if value not in CHOICES[name]:
+        raise ValueError(f"{name} can't be {value!r}")
+    write_private(PATH, json.dumps({**load(), name: value}, indent=2))

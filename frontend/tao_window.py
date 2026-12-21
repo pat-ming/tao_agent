@@ -54,8 +54,8 @@ FLY_FPS = 60                            # flight moves on its own 60 fps timer, 
 QUACK_SECONDS = 1.2
 BUBBLE_MAX_CHARS = 280
 
-# WashU Dark Green, white and WashU Red, matching the Tao window (frontend/window/style.css).
-INK, PAPER, ACCENT = "#13322b", "#ffffff", "#ba0c2f"
+# Red-black, white and WashU Red, matching the Tao window by day (frontend/window/style.css).
+INK, PAPER, ACCENT = "#2b1318", "#ffffff", "#ba0c2f"
 FONT = ("Helvetica", 13)
 
 def frame_to_runs(frame: Image.Image) -> list[tuple[int, int, int, str]]:
