@@ -22,12 +22,27 @@ and both share one live chat. Ask in the window and the goose gets to work; appr
   The list (`todo.py`) starts from what Canvas says is due and checks again when it's over 30 minutes old. Add your own tasks,
   and rename, move, tick or remove any of them; your changes survive the next check. Nothing is ever changed on Canvas:
   ticking an assignment doesn't turn it in. You can also ask Tao to change the list. The goose's lines are `LINES` in `app.js`.
+  **Break it down** on a task splits it into a few dated steps (`plan.py`, one Claude Haiku call that reads the assignment). Undo removes them.
+- **Grades:** this term's grades, worked out from Canvas's scores and weights (`grades.py`). Open a course, pick a goal, and it says
+  what you need on the final or anything else that isn't graded. Type in made-up scores to see what they'd do. If its total ever
+  differs from the one Canvas shows, it says so.
+- **Wrapped:** when a term ends, a card of how it went that you can save or copy (`wrapped.py`). No grades or course names on it.
 - **Chat:** replies can be long here (tables, code, lists), and every action Tao took is listed. **Stop** stops at the next safe point.
 - **Starters:** what's due, missing work, grades, announcements, explain something, quiz me. Edit `STARTERS` in `frontend/window/app.js`.
 - **Notes:** everything `save_note` saved. Checkboxes can be ticked, and that changes the file.
 - **Memory:** read and edit what Tao has learned about you.
 - **Day and Night:** the switch at the bottom left. Tao remembers it in `settings.json`. Both are WashU Red and shades of it, set at the top of `frontend/window/style.css`.
-- **Settings:** turn "Ask before acting" off until Tao restarts, and see its skills.
+- **Settings:** turn "Ask before acting" off until Tao restarts, turn reminders and alerts on or off, and see its skills.
+
+What the goose does by himself (`watch.py`), while Tao is open:
+- **Reminders:** he flies over the morning something's due, 3 hours before, and in the last hour, if it isn't handed in or ticked off.
+  "Later" waits an hour. Each is said once.
+- **Alerts:** about once an hour he checks Canvas in a quiet moment, and tells you about new, moved or removed work, missing marks and
+  posted grades (never the score, in case someone's looking at your screen). Only if Chrome is open, and not while you're away.
+
+**Explain something on screen:** in the goose's right-click menu, or next to the chat box. Drag a box around anything and ask about it
+(`point.py`). Only what you select is captured, it goes to Claude with your question, and it's kept in that chat until you delete the chat.
+The app running Tao needs Screen Recording permission.
 
 How it fits together:
 - `core/session.py` owns the chat, the agent thread and the Yes/No question. The sprite and the window both listen to it.
@@ -38,7 +53,9 @@ How it fits together:
 - Chats are saved in `chats/` (gitignored, readable only by you). They include what Tao read on web pages, such as grades. Delete one with the × next to it.
 - `paths.py` decides where chats and memory go: this folder when run from source, `~/Library/Application Support/Tao` in a packaged app.
 
-`python tests/test_session.py` tests the shared parts without using the API, and `python tests/test_todo.py` the to-do list.
+`python tests/test_session.py` tests the shared parts without using the API, and `test_todo`, `test_plan`,
+`test_grades`, `test_watch`, `test_goose` and `test_wrapped` in the same folder test the to-do list, breaking tasks down, grade math,
+reminders and alerts, how the goose tells you, and the Wrapped card.
 
 ## Study helper (in progress)
 
@@ -102,6 +119,8 @@ AI Functions: (High-level functions which can be used by the Agent)
 - `read_skill` loads one of the guides in `skills/`.
 - `canvas_due` and `canvas_announcements` (`canvas_tools.py`) do the two most common Canvas jobs in one step, through a
   background tab that's kept open for 10 minutes so the next request doesn't wait for a new one.
+- `todo_list`, `todo_add`, `todo_update` and `todo_break_down` work on your to-do list, without asking first: it's only Tao's own list.
+- `grades` and `grade_needed` do the same math as the Grades page, so Claude never does it itself.
 - `course_search` and `course_topics` (`study/tools.py`) answer from courses Tao has saved, in milliseconds.
 
 Speed: replies stream into the bubble and the window as they're written, and several look-only tools in one step run at

@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import core.chats
 import memory
+import news
 import notes
 import registry
 import settings
@@ -21,6 +22,7 @@ from core.session import Session
 TMP = Path(tempfile.mkdtemp())
 core.chats.CHATS_DIR = TMP / "chats"
 settings.PATH = TMP / "settings.json"
+news.PATH = TMP / "news.json"
 memory.MEMORY_FILE = TMP / "memory" / "user.md"
 tools.NOTES_DIR = TMP / "notes"
 import core.loop
@@ -153,8 +155,113 @@ def test_home_page():
     todo.listeners.clear()
 
 
+def test_picture_with_a_question():
+    import io
+    from PIL import Image
+    import point
+    from core.chats import display_items, picture_in
+    data = io.BytesIO()
+    Image.new("RGBA", (4000, 3000), "#c4122f").save(data, "PNG")
+    picture = point.prepare(data.getvalue())
+    seen = []
+    class Looks(FakeModel):
+        def ask(self, messages, tools, on_text=None):
+            seen.append(messages[-1]["content"])
+            return super().ask(messages, tools, on_text)
+    session = Session(Looks([say("It's red."), say("Still red.")]))
+    assert session.ask("What's this?", "window", picture)
+    wait(lambda: not session.busy)
+    assert [b["type"] for b in seen[0]] == ["image", "text"]
+    items = session.snapshot()["chat"]["items"]
+    assert items[0]["text"] == "What's this?" and items[1]["text"] == "It's red."
+    assert len(core.loop.json.dumps(session.snapshot())) < 5000, "the picture isn't sent with every update"
+    assert picture_in(session.chat, items[0]["picture"]) == picture
+    for bad in ("x/0", f"{session.chat['id']}/99", f"{session.chat['id']}/-1", ""):
+        try:
+            picture_in(session.chat, bad)
+            assert False, bad
+        except ValueError:
+            pass
+    again = Session(FakeModel([say("Hi")]))
+    again.switch_to(session.chat["id"])
+    assert again.snapshot()["chat"]["items"][0]["picture"] == items[0]["picture"], "still there after a restart"
+    assert "User (about a picture): What's this?" in memory.transcript(session.chat["messages"])
+    assert "base64" not in memory.transcript(session.chat["messages"])
+
+
+def test_picture_sizes():
+    import io, os
+    from PIL import Image
+    import point
+    for size in ((1, 1), (3, 9000), (9000, 3), (5120, 2880), (2576, 2576), (800, 600)):
+        w, h = point.fit(*size)
+        assert 1 <= w <= size[0] and 1 <= h <= size[1] and max(w, h) <= point.LONGEST
+        assert -(-w // 28) * -(-h // 28) <= point.MOST_PATCHES
+    assert point.fit(800, 600) == (800, 600), "never shrunk for nothing"
+    noise = io.BytesIO()                             # the worst case for PNG
+    Image.frombytes("RGB", (2400, 1500), os.urandom(2400 * 1500 * 3)).save(noise, "PNG")
+    block = point.prepare(noise.getvalue())
+    assert len(block["source"]["data"]) < 5_000_000 and block["source"]["media_type"] == "image/jpeg"
+
+
+def test_window_opens_on_what_it_was_opened_for():
+    from frontend.app_window import AppWindow
+    window, sent = AppWindow(Session(FakeModel([]))), []
+    window.is_open, window.send = lambda: True, sent.append
+    window.ready = False
+    window.open({"type": "go", "page": "hub"})
+    assert {"type": "go", "page": "hub"} not in sent, "the page isn't there yet"
+    window.handle({"type": "ready"})
+    assert sent[-1] == {"type": "go", "page": "hub"} and window.first_messages == []
+    window.open({"type": "picture", "url": "x"})
+    assert sent[-1] == {"type": "picture", "url": "x"}
+    window.handle({"type": "set_choice", "name": "alerts", "value": "off"})
+    assert settings.load()["alerts"] == "off"
+    for bad in ({"type": "set_choice", "name": "nope", "value": "on"}, {"type": "set_choice", "name": "alerts", "value": "maybe"}):
+        try:
+            window.handle(bad)
+            assert False
+        except (ValueError, KeyError):
+            pass
+    settings.save("alerts", "on")
+    import todo
+    todo.listeners.clear(); news.listeners.clear()
+
+
+def test_pointing():
+    import io
+    from PIL import Image
+    from frontend import app_window
+    png = io.BytesIO()
+    Image.new("RGB", (50, 40), "red").save(png, "PNG")
+    window, sent, real = app_window.AppWindow(Session(FakeModel([say("Red.")]))), [], app_window.point.capture
+    window.is_open, window.send, window.ready = lambda: True, sent.append, True
+    kinds = lambda: [m["type"] for m in sent if isinstance(m, dict) and m["type"] in ("hide", "picture")]
+    try:
+        app_window.point.capture = lambda: png.getvalue()
+        window.point(new_chat=True)
+        assert kinds() == ["hide", "picture"] and window.picture and not window.pointing
+        window.picture = None
+        app_window.point.capture = lambda: None                  # Esc
+        window.point(new_chat=False)
+        assert kinds() == ["hide", "picture", "hide"] and window.picture is None and not window.pointing
+        def no_access():
+            raise PermissionError("no")
+        app_window.point.capture = no_access
+        try:
+            window.point(new_chat=False)
+            assert False
+        except PermissionError:
+            pass
+        assert not window.pointing, "it can be tried again"
+    finally:
+        app_window.point.capture = real
+        import todo
+        todo.listeners.clear(); news.listeners.clear()
+
+
 def test_theme_is_remembered():
-    assert settings.load() == {"theme": "night"}, "night until you choose"
+    assert settings.load() == {"theme": "night", "reminders": "on", "alerts": "on"}, "night until you choose"
     settings.save("theme", "day")
     assert settings.load()["theme"] == "day"
     for bad in ('{"theme": "neon"}', "[]", "not json"):

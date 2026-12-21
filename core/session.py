@@ -48,7 +48,7 @@ class Session:
             listener(kind, payload)
 
     # ---------- what you can do ----------
-    def ask(self, text: str, surface: str) -> bool:
+    def ask(self, text: str, surface: str, picture: dict | None = None) -> bool:
         """Start a request. False if Tao is still busy with another one."""
         with self.lock:
             if self.busy or not text.strip():
@@ -60,7 +60,7 @@ class Session:
             self.model.surface = surface
         print(f"\nyou> {text}")
         self.tell("started")
-        threading.Thread(target=self.work, args=(text,), daemon=True).start()
+        threading.Thread(target=self.work, args=(text, picture), daemon=True).start()
         return True
 
     def stop(self) -> None:
@@ -129,11 +129,11 @@ class Session:
             }
 
     # ---------- the agent thread ----------
-    def work(self, text: str) -> None:
+    def work(self, text: str, picture: dict | None = None) -> None:
         history = self.chat["messages"]
         start = len(history)
         try:
-            run_agent(text, history, self.model, ui=self)
+            run_agent(text, history, self.model, ui=self, picture=picture)
             remember_in_background(self.model, history[start:])   # distill this request into memory
         except Exception as e:
             self.notice = f"Something broke: {type(e).__name__}: {e}"

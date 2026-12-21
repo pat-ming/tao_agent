@@ -56,6 +56,14 @@ def list_chats() -> list[dict]:
     return chats
 
 
+def picture_in(chat: dict, key: str) -> dict:
+    """The image block for an item's "picture" key."""
+    chat_id, _, number = key.partition("/")
+    if chat_id != chat["id"] or not number.isdigit() or int(number) >= len(chat["messages"]):
+        raise ValueError("That picture isn't in this chat.")
+    return next(b for b in chat["messages"][int(number)]["content"] if isinstance(b, dict) and b.get("type") == "image")
+
+
 def step_status(output: str) -> str:
     if output == DECLINED:
         return "declined"
@@ -77,12 +85,15 @@ def display_items(chat: dict, live_results: list[str], busy: bool) -> list[dict]
         outputs.update(zip(calls, list(live_results)))
 
     items = []
-    for message in messages:
+    for number, message in enumerate(messages):
         if isinstance(message["content"], str):
             items.append({"kind": "user", "text": message["content"]})
             continue
         for block in message["content"]:
-            if block.get("type") == "text" and message["role"] == "assistant":
+            if block.get("type") == "text" and message["role"] == "user":
+                # The picture itself isn't in here: this list goes to the window many times a second.
+                items.append({"kind": "user", "text": block["text"], "picture": f"{chat['id']}/{number}"})
+            elif block.get("type") == "text" and message["role"] == "assistant":
                 items.append({"kind": "tao", "text": block["text"]})
             elif block.get("type") == "tool_use":
                 output = outputs.get(block["id"])

@@ -1,11 +1,13 @@
 # settings.py
-# Choices that should survive a restart, in one small file. For now that's the Tao window's theme.
+# Choices that should survive a restart, in one small file.
 import json
 
 from paths import DATA_DIR, write_private
 
 PATH = DATA_DIR / "settings.json"
-CHOICES = {"theme": ("night", "day")}        # the first of each is the default
+CHOICES = {"theme": ("night", "day"),        # the first of each is the default
+           "reminders": ("on", "off"),       # the goose tells you what's due soon
+           "alerts": ("on", "off")}          # and what changed on Canvas
 
 
 def load() -> dict:

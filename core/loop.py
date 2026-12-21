@@ -28,10 +28,11 @@ class ConsoleUI:
         return input(f"  Can I {describe_call(name, inputs)}? [y/n] ").strip().lower() == "y"
 
 
-def run_agent(user_text: str, history: list[dict], model, ui=None) -> None:
+def run_agent(user_text: str, history: list[dict], model, ui=None, picture: dict | None = None) -> None:
+    """picture: an image block (point.prepare) the user is asking about."""
     ui = ui or ConsoleUI()
     emit = ui.emit
-    history.append({"role": "user", "content": user_text})
+    history.append({"role": "user", "content": [picture, {"type": "text", "text": user_text}] if picture else user_text})
     # Where the time goes: model = waiting on Claude, tools = running tools (incl. page loads).
     # Waiting for you to click Yes/No isn't counted in either.
     timing = {"start": time.monotonic(), "model": 0.0, "tools": 0.0, "steps": 0, "used": {}}

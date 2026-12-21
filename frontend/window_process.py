@@ -77,6 +77,8 @@ def run() -> None:
     window.events.shown += lambda: paint_title_bar(window, theme)
 
     def bring_forward() -> None:
+        AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(
+            lambda: AppKit.NSApplication.sharedApplication().unhide_(None))
         window.restore()
         window.show()
         AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(
@@ -84,8 +86,12 @@ def run() -> None:
 
     def listen() -> None:
         for line in sys.stdin:                   # Tao only writes once the page has said it's ready
-            if json.loads(line)["type"] == "focus":
+            kind = json.loads(line)["type"]
+            if kind == "focus":
                 bring_forward()
+            elif kind == "hide":                 # while you select something on screen
+                AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(
+                    lambda: AppKit.NSApplication.sharedApplication().hide_(None))
             else:
                 window.run_js(f"receive({line.strip()})")
         window.destroy()                         # Tao quit, so close too

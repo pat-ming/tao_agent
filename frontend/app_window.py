@@ -8,23 +8,34 @@ any website you visit can send requests to one of those, and Tao can control thi
 """
 import base64
 import json
+import os
 import queue
 import subprocess
 import sys
+import tempfile
 import threading
+import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import core.loop
+import grades
 import memory
+import news
 import notes
+import plan
+import point
 import settings
 import todo
 import tools
+import wrapped
 from canvas_tools import SITE
+from core.chats import picture_in
 from paths import PACKAGED, SOURCE_DIR
 from skill_loader import list_skills
 
 SHEET = SOURCE_DIR / "out" / "tao_goose_sheet"
+DOWNLOADS = Path.home() / "Downloads"
 STATE = object()                                 # in the outbox: "send the current state"
 
 
@@ -37,17 +48,26 @@ class AppWindow:
         self.state_queued = False
         self.logging_in = None                   # when you clicked "Log in to Canvas"
         session.listeners.append(lambda kind, payload: self.send_state())
+        self.ready = False                       # has the page loaded?
+        self.first_messages = []                 # for a window that's still opening: which page, a picture
+        self.picture = None                      # what you selected on screen, until you ask about it
+        self.pointing = False
+        self.card = None                         # the last Wrapped card
         todo.listeners.append(self.send_home)
+        news.listeners.append(self.send_home)
         tools.shows_notes = lambda: self.is_open() and session.surface == "window"
 
     def is_open(self) -> bool:
         return self.process is not None and self.process.poll() is None
 
-    def open(self) -> None:
-        """Open the window, or bring it to the front if it's already open."""
+    def open(self, *messages: dict) -> None:
+        """Open the window, or bring it to the front if it's already open. `messages` reach the page once it's up."""
         if self.is_open():
             self.send({"type": "focus"})
+            for message in messages:
+                self.send(message) if self.ready else self.first_messages.append(message)
             return
+        self.ready, self.first_messages = False, list(messages)
         command = [sys.executable] if PACKAGED else [sys.executable, str(SOURCE_DIR / "main.py")]
         # start_new_session: Ctrl+C in the terminal goes to Tao, which then closes the window itself.
         self.process = subprocess.Popen(command + ["--window"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -76,7 +96,83 @@ class AppWindow:
 
     def send_home(self) -> None:
         if self.is_open():
-            self.send({"type": "home", "todo": todo.view(), "notes": notes.list_notes()[:3]})
+            self.send({"type": "home", "todo": todo.view(), "notes": notes.list_notes()[:3],
+                       "news": news.load()["items"][:20], "wrap": wrapped.term_to_wrap()})
+
+    # ---------- things that take a while ----------
+    def in_background(self, work, *args) -> None:
+        """Run work(*args) on its own thread, so the window's other messages (Stop!) aren't held up."""
+        def run():
+            try:
+                work(*args)
+            except Exception as e:
+                self.send({"type": "toast", "text": str(e) or type(e).__name__})
+        threading.Thread(target=run, daemon=True).start()
+
+    def send_grades(self, again: bool) -> None:
+        try:
+            self.send({"type": "grades", "courses": [grades.overview(c) for c in grades.this_term(again)], "problem": ""})
+        except PermissionError:
+            self.send({"type": "grades", "courses": [], "problem": "login"})
+        except (RuntimeError, ValueError) as e:
+            self.send({"type": "grades", "courses": [], "problem": str(e)})
+
+    def send_course(self, message: dict) -> None:
+        raw = next(c for c in grades.student_courses() if c["id"] == message["id"])
+        self.send({"type": "course", "turn": message["turn"], "course": grades.details(
+            grades.load_course(raw), message.get("scores"), message.get("target", ""), message.get("goal", ""))})
+
+    def break_down(self, task_id: str) -> None:
+        ids = plan.break_down(task_id)
+        if ids:
+            self.send({"type": "planned", "ids": ids})
+
+    def point(self, new_chat: bool) -> None:
+        """Let the user select part of the screen, then show it in the window, ready for a question."""
+        if self.pointing:
+            return
+        self.pointing, was_open = True, self.is_open()
+        try:
+            if was_open:                         # out of the way of whatever they want to point at
+                self.send({"type": "hide"})
+                time.sleep(0.5)
+            data = point.capture()
+            if data:
+                self.picture = point.prepare(data)
+                if new_chat and self.session.chat["messages"] and not self.session.busy:
+                    self.session.switch_to(None)
+                self.open({"type": "picture", "url": point.data_url(self.picture)})
+            elif was_open:
+                self.open()
+        except Exception:
+            if was_open:
+                self.open()
+            raise
+        finally:
+            self.pointing = False
+
+    def send_wrapped(self, term: str) -> None:
+        try:
+            self.card = wrapped.make(term)
+            self.send({"type": "wrapped", "term": term, "problem": "",
+                       "url": "data:image/png;base64," + base64.b64encode(self.card["png"]).decode()})
+        except PermissionError:
+            self.send({"type": "wrapped", "term": term, "problem": "login"})
+        except (RuntimeError, ValueError) as e:
+            self.send({"type": "wrapped", "term": term, "problem": str(e)})
+
+    def save_card(self) -> Path:
+        path = DOWNLOADS / f"Tao Wrapped {self.card['term']}.png"
+        path.write_bytes(self.card["png"])
+        return path
+
+    def copy_card(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "card.png")
+            Path(path).write_bytes(self.card["png"])
+            code, _, error = tools.run_applescript(
+                "on run argv\nset the clipboard to (read (POSIX file (item 1 of argv)) as «class PNGf»)\nend run", [path])
+        self.send({"type": "toast", "text": "Copied. Paste it anywhere." if code == 0 else f"Couldn't copy it: {error}"})
 
     def check_canvas(self) -> None:
         """Home is on screen: check Canvas if the list is getting old, or if you've just been to log in.
@@ -96,7 +192,7 @@ class AppWindow:
                 with self.lock:
                     self.state_queued = False
                 message = {"type": "state", "ask_first": core.loop.ASK_BEFORE_RUNNING,
-                           "theme": settings.load()["theme"], **self.session.snapshot()}
+                           "settings": settings.load(), "theme": settings.load()["theme"], **self.session.snapshot()}
             try:
                 process.stdin.write(json.dumps(message) + "\n")
                 process.stdin.flush()
@@ -115,16 +211,23 @@ class AppWindow:
     def handle(self, message: dict) -> None:
         session, kind = self.session, message["type"]
         if kind == "ready":
+            self.ready = True
             meta = json.loads(SHEET.with_suffix(".json").read_text())
             png = base64.b64encode(SHEET.with_suffix(".png").read_bytes()).decode()
             self.send({"type": "hello", "sheet": meta, "png": f"data:image/png;base64,{png}",
                        "skills": [{k: s[k] for k in ("name", "description")} for s in list_skills()],
                        "memory_limit": memory.MAX_CHARS, "theme": settings.load()["theme"]})
             self.send_state()
+            waiting, self.first_messages = self.first_messages, []
+            for waiting_message in waiting:
+                self.send(waiting_message)
         elif kind == "ask":                      # "new": asked from Home, so it gets a chat of its own
             if message.get("new") and not session.busy and session.chat["messages"]:
                 session.switch_to(None)
-            if not session.ask(message["text"], "window"):
+            picture = self.picture if message.get("picture") else None
+            if session.ask(message["text"], "window", picture):
+                self.picture = None if picture else self.picture
+            else:
                 self.send({"type": "unsent", "text": message["text"]})
         elif kind == "stop":
             session.stop()
@@ -143,6 +246,28 @@ class AppWindow:
             todo.add(message["title"], message.get("due", ""))
         elif kind == "todo_change":
             todo.change(message["id"], **message["changes"])
+        elif kind == "todo_plan":
+            self.in_background(self.break_down, message["id"])
+        elif kind == "todo_forget":
+            todo.forget(message["ids"])
+        elif kind == "news_dismiss":
+            news.dismiss(message.get("id"))
+        elif kind == "grades":
+            self.in_background(self.send_grades, message.get("again") is True)
+        elif kind == "course":
+            self.in_background(self.send_course, message)
+        elif kind == "point":
+            self.in_background(self.point, message.get("new") is True)
+        elif kind == "drop_picture":
+            self.picture = None
+        elif kind == "picture_of":
+            self.send({"type": "picture_data", "key": message["key"], "url": point.data_url(picture_in(session.chat, message["key"]))})
+        elif kind == "wrapped":
+            self.in_background(self.send_wrapped, message["term"])
+        elif kind == "wrapped_save" and self.card:
+            tools.run_subprocess("open", ["-R", str(self.save_card())])       # shows it in Finder
+        elif kind == "wrapped_copy" and self.card:
+            self.in_background(self.copy_card)
         elif kind == "todo_refresh":
             todo.refresh_in_background()
         elif kind == "canvas_login":
@@ -169,6 +294,9 @@ class AppWindow:
             self.send_state()
         elif kind == "set_theme":
             settings.save("theme", message["theme"])
+            self.send_state()
+        elif kind == "set_choice":
+            settings.save(message["name"], message["value"])
             self.send_state()
         elif kind == "open_link":
             if message["url"].startswith(("https://", "http://")):

@@ -23,3 +23,7 @@ settings.json
 # Your to-do list
 todo.json
 todo.damaged.json
+
+# What changed on Canvas, and what Tao has reminded you about
+news.json
+reminders.json

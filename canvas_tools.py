@@ -25,6 +25,7 @@ LOGIN_NEEDED = ("Canvas says you're not logged in. Read the canvas skill and log
 
 _tab = {"id": None, "timer": None}
 _lock = threading.Lock()
+_one_at_a_time = threading.Lock()           # a tab has room for one download (window.__taoDownload)
 
 
 @atexit.register
@@ -76,6 +77,12 @@ def _done_with_tab() -> None:
 
 
 def canvas_api(path: str, params: dict | list | None = None) -> object:
+    """Read from Canvas's API with the login in Chrome. Safe to call from several threads: they take turns."""
+    with _one_at_a_time:
+        return _canvas_api(path, params)
+
+
+def _canvas_api(path: str, params: dict | list | None) -> object:
     tab = canvas_tab()
     try:
         data, _ = download(tab, f"{SITE}/api/v1/{path}" + (f"?{urlencode(params)}" if params else ""), MAX_JSON)

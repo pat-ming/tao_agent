@@ -105,7 +105,7 @@ to add, move or tick something there, use `todo_add` and `todo_update`.) If it f
    or overdue separately at the top.
 3. Group by day in date order. For each item: course, title, due time, and points if known.
 
-**Grades check:** `/grades` for the overview, then a course's `/grades` page only where the user wants detail.
+**Grades check:** the `grades` tool, and `grade_needed` for "what do I need on the final". Only if they fail: `/grades` for the overview, then a course's `/grades` page only where the user wants detail.
 
 **Announcements digest:** call `canvas_announcements`. If it fails, read each active course's `/announcements`, newest first. Keep only the last
 week or so, one or two lines each, and pull out anything that changes a due date or an exam.

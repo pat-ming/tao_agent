@@ -16,6 +16,9 @@
   <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9h-5.5v-5.5h-5V20H4z"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4v5h-5"/></symbol>
   <symbol id="i-edit" viewBox="0 0 24 24"><path d="M5 19l.8-3.8L16 5l3 3L8.8 18.2z"/></symbol>
+  <symbol id="i-point" viewBox="0 0 24 24"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M9 12h6M12 9v6"/></symbol>
+  <symbol id="i-steps" viewBox="0 0 24 24"><path d="M5 5v11a3 3 0 0 0 3 3h2M5 9.5h5M14 9.5h6M14 19h6M14 4.5h6"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
   <symbol id="i-notes" viewBox="0 0 24 24"><path d="M6 3h8l5 5v13H6zM14 3v5h5M9.5 13h6M9.5 17h4"/></symbol>
   <symbol id="i-memory" viewBox="0 0 24 24"><path d="M7 3h10v18l-5-4-5 4z"/></symbol>
   <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></symbol>
@@ -35,6 +38,7 @@
   <button id="new-chat" class="primary"><svg class="icon"><use href="#i-plus"/></svg>New chat</button>
   <div id="pages">
     <button data-page="hub"><svg class="icon"><use href="#i-home"/></svg>Home</button>
+    <button data-page="grades"><svg class="icon"><use href="#i-grades"/></svg>Grades</button>
     <button data-page="notes"><svg class="icon"><use href="#i-notes"/></svg>Notes</button>
     <button data-page="memory"><svg class="icon"><use href="#i-memory"/></svg>Memory</button>
     <button data-page="settings"><svg class="icon"><use href="#i-settings"/></svg>Settings</button>
@@ -56,9 +60,15 @@
       </header>
       <form id="hub-ask" class="ask-box">
         <input id="hub-input" aria-label="Ask Tao" placeholder="Ask Tao anything" autocomplete="off">
+        <button type="button" class="quiet point" data-new aria-label="Ask about something on screen" title="Ask about something on screen"><svg class="icon"><use href="#i-point"/></svg></button>
         <button class="primary send" aria-label="Ask" title="Ask (Return)"><svg class="icon"><use href="#i-send"/></svg></button>
       </form>
       <div id="chips"></div>
+
+      <section id="news" class="card" hidden>
+        <div class="bar"><h2>New on Canvas</h2><button id="news-clear" class="quiet-text">Clear all</button></div>
+        <div id="news-list"></div>
+      </section>
 
       <section class="card" aria-labelledby="todo-title">
         <div class="bar">
@@ -75,6 +85,11 @@
         </form>
         <button id="todo-finished" class="toggle" hidden><span></span></button>
         <div id="todo-finished-list" hidden></div>
+      </section>
+
+      <section id="wrap-offer" class="card" hidden>
+        <div><h2></h2><p class="hint">Your semester on one card, ready to share. No grades on it.</p></div>
+        <button class="primary">Unwrap it</button>
       </section>
 
       <div id="recent">
@@ -99,11 +114,41 @@
         <button id="no">No</button>
         <button id="yes" class="primary">Yes</button>
       </div>
+      <div id="picture" hidden><img alt="What you selected on screen"><button class="quiet" aria-label="Remove the picture"><svg class="icon"><use href="#i-close"/></svg></button></div>
       <form id="composer">
         <textarea id="input" rows="1" aria-label="Message Tao" placeholder="Ask Tao anything"></textarea>
+        <button id="point" type="button" class="quiet point" aria-label="Ask about something on screen" title="Ask about something on screen"><svg class="icon"><use href="#i-point"/></svg></button>
         <button id="stop" type="button" hidden>Stop</button>
         <button id="send" class="primary" aria-label="Ask" title="Ask (Return)"><svg class="icon"><use href="#i-send"/></svg></button>
       </form>
+    </div>
+  </section>
+
+  <section id="grades" class="page" hidden>
+    <div class="column">
+      <div id="grade-list-view">
+        <div class="bar"><h1>Grades</h1><button id="grades-again" class="quiet" aria-label="Read Canvas again" title="Read Canvas again"><svg class="icon"><use href="#i-refresh"/></svg></button></div>
+        <p class="hint">Added up the way Canvas does it. Pick a course to try out scores and see what you need.</p>
+        <div id="grade-problem" class="problem" hidden><span></span><button></button></div>
+        <div id="grade-list"></div>
+      </div>
+      <div id="course-view" hidden>
+        <div class="bar"><button id="course-back">All courses</button><button id="course-canvas">Open in Canvas</button></div>
+        <div id="course-body"></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="wrapped" class="page" hidden>
+    <div class="column">
+      <h1 id="wrapped-title">Wrapped</h1>
+      <div id="wrapped-problem" class="problem" hidden><span></span><button></button></div>
+      <p id="wrapped-wait" class="hint">Going through your semester…</p>
+      <div id="wrapped-card" hidden>
+        <img alt="Your semester on one card">
+        <div><button id="wrapped-copy" class="primary">Copy</button><button id="wrapped-save">Save to Downloads</button>
+        <p class="hint">Times are for work handed in on Canvas itself. Work done in tools like Gradescope only counts toward the total.</p></div>
+      </div>
     </div>
   </section>
 
@@ -137,6 +182,16 @@
         <input id="ask-first" type="checkbox">
         <span><strong>Ask before acting</strong>
         <span class="hint">Tao asks Yes or No before it clicks, types, or opens and closes things. If you turn this off, it comes back on the next time Tao starts.</span></span>
+      </label>
+      <label class="setting">
+        <input type="checkbox" data-choice="reminders">
+        <span><strong>Remind me what's due</strong>
+        <span class="hint">The goose comes over in the morning, 3 hours before and 1 hour before something is due, unless Canvas already has it.</span></span>
+      </label>
+      <label class="setting">
+        <input type="checkbox" data-choice="alerts">
+        <span><strong>Tell me when Canvas changes</strong>
+        <span class="hint">Moved deadlines, new work and posted grades. The goose never says a score out loud. Home lists them either way.</span></span>
       </label>
       <h2>Skills</h2>
       <p class="hint">Tasks Tao has a guide for.</p>

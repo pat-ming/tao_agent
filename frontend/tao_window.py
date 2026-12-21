@@ -19,15 +19,19 @@ import math
 import queue
 import random
 import signal
+import threading
 import time
 import tkinter as tk
+import tkinter.font
 from pathlib import Path
 
 from PIL import Image
 
 from core.session import Session
 from frontend.app_window import AppWindow
-from study.daily import Daily
+from study.daily import Daily, load_state as daily_state
+from tools import open_url
+from watch import Watcher
 
 # The sprite sheet (PNG + JSON) is made by sprite.py: rerun it after editing the art.
 # Swapping in a different character only means changing SHEET.
@@ -51,6 +55,8 @@ FLY_SPEED = 120                         # average px per second, so long flights
 FLY_TIME = (4.5, 10.0)                   # ...but never shorter or longer than this many seconds
 FLY_BOB = 5                             # px of up-and-down wing-beat bob in mid-flight
 FLY_FPS = 60                            # flight moves on its own 60 fps timer, smoother than the sprite's frames
+COME_WITHIN = 500                       # px from the mouse that count as already beside you
+COME_BESIDE = 280                       # how far from the mouse Tao lands when he comes to tell you something
 QUACK_SECONDS = 1.2
 BUBBLE_MAX_CHARS = 280
 
@@ -106,8 +112,13 @@ class TaoWindow:
         self.session = Session(model)
         self.session.listeners.append(lambda kind, payload: self.events.put((kind, payload)))
         self.app_window = AppWindow(self.session)
-        self.daily = Daily(lambda text: self.events.put(("news", text)))
-        self.news = []                              # what the daily course check found, until there's a quiet moment
+        self.daily = Daily(lambda text: self.events.put(("news", {"text": text})))
+        self.watcher = Watcher(lambda item: self.events.put(("news", item)),
+                               daily_is_on=lambda: bool(daily_state()["follow"]),
+                               open_home=lambda: self.app_window.open({"type": "go", "page": "hub"}),
+                               open_task=lambda task: open_url(task["url"], in_front=True))
+        self.news = []                              # things to tell you (watch.py, study/daily.py), until there's a quiet moment
+        self.telling = None                         # the one in the bubble now
 
         root = self.root = make_overlay(tk.Tk())
         root.title("Tao")
@@ -164,6 +175,7 @@ class TaoWindow:
         self.menu = tk.Menu(root, tearoff=False)
         self.menu.add_command(label="Open Tao", command=self.app_window.open)
         self.menu.add_command(label="Ask Tao…", command=self.ask)
+        self.menu.add_command(label="Explain something on screen…", command=self.point)
         self.menu.add_command(label="Forget this conversation", command=self.forget)
         self.menu.add_separator()
         self.menu.add_command(label="Quit Tao", command=self.quit)
@@ -178,10 +190,12 @@ class TaoWindow:
         self.schedule_wander()
         self.schedule_flight()
         self.daily.start()
+        self.watcher.start()
         self.root.mainloop()
 
     def quit(self) -> None:
         self.daily.stop()
+        self.watcher.stop()
         self.app_window.close()
         self.root.quit()
 
@@ -250,6 +264,18 @@ class TaoWindow:
         if not self.session.ask(text, "bubble"):     # the Tao window got in first
             self.while_busy("One thing at a time! I'm still on the last one.")
 
+    def point(self) -> None:
+        """Select part of the screen and ask about it, in the Tao window (an explanation won't fit in a bubble)."""
+        if self.session.busy:
+            self.while_busy("One thing at a time! I'm still on the last one.")
+            return
+        def work():
+            try:
+                self.app_window.point(new_chat=True)
+            except Exception as e:
+                self.events.put(("news", {"text": str(e) or type(e).__name__}))
+        threading.Thread(target=work, daemon=True).start()
+
     def forget(self) -> None:
         if not self.session.delete(self.session.chat["id"]):
             self.while_busy("Let me finish this first.")
@@ -269,9 +295,32 @@ class TaoWindow:
         except queue.Empty:
             pass
         if self.news and self.is_free() and self.bubble_spec is None:
-            self.quack_until = time.monotonic() + QUACK_SECONDS
-            self.show_bubble(self.news.pop(0), seconds=None)     # stays until clicked: you may be away
+            self.tell_news(self.news.pop(0))
         self.root.after(50, self.poll)
+
+    def tell_news(self, item: dict) -> None:
+        """{"text", "buttons", "answer", "come"}. With "come", Tao first flies over to where you're working."""
+        if item.pop("come", False):
+            spot = self.beside_mouse()
+            if spot is not None:
+                self.news.insert(0, item)            # said once he's landed: is_free() is False until then
+                self.start_flight(*spot)
+                return
+        self.quack_until = time.monotonic() + QUACK_SECONDS
+        # Stays until clicked: you may be away.
+        self.show_bubble(item["text"], buttons=item.get("buttons", ()), on_answer=item.get("answer"))
+        self.telling = item
+
+    def beside_mouse(self) -> tuple[int, int] | None:
+        """A spot near the mouse but not under it, or None if Tao is close enough already."""
+        mx, my = self.root.winfo_pointerxy()
+        if math.hypot(self.x + SPRITE_PX / 2 - mx, self.y + SPRITE_PX / 2 - my) < COME_WITHIN:
+            return None
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        side = -1 if mx > sw / 2 else 1              # toward the middle, where there's room for the bubble
+        x = min(max(mx + side * COME_BESIDE - SPRITE_PX // 2, FLY_MARGIN), sw - SPRITE_PX - FLY_MARGIN)
+        y = min(max(my, SCREEN_TOP + FLY_MARGIN), sh - SPRITE_PX - FLY_MARGIN)
+        return None if math.hypot(x - self.x, y - self.y) < SPRITE_PX else (int(x), int(y))
 
     def handle(self, kind: str, payload) -> None:
         if kind == "started":
@@ -550,7 +599,10 @@ class TaoWindow:
     # ---------- speech bubble ----------
     def show_bubble(self, text: str, seconds: float | None = None,
                     buttons: tuple = (), on_answer=None) -> None:
+        interrupted = self.telling
         self.clear_bubble()
+        if interrupted is not None:                 # you hadn't answered yet: tell you again afterwards
+            self.news.insert(0, interrupted)
         if len(text) > BUBBLE_MAX_CHARS:
             more = "" if buttons else " (Right-click me and Open Tao to read the rest.)"
             text = text[: BUBBLE_MAX_CHARS - 1] + "…" + more
@@ -570,7 +622,7 @@ class TaoWindow:
             self.bubble_timer = None
         self.bubble.delete("all")
         self.bubble_win.withdraw()
-        self.bubble_spec = None
+        self.bubble_spec = self.telling = None
         self.thinking_bubble = False
 
     def needs_bubble_below(self) -> bool:
@@ -587,7 +639,9 @@ class TaoWindow:
                               anchor="n", justify="center", tags="bubble_body")
         x1, _, x2, text_h = c.bbox(label)
         if buttons:
-            x1, x2 = min(x1, cx - 70), max(x2, cx + 70)
+            widths = [max(58, tk.font.Font(font=FONT).measure(word) + 22) for word, _ in buttons]
+            row = sum(widths) + 8 * (len(buttons) - 1)
+            x1, x2 = min(x1, cx - row // 2 - 4), max(x2, cx + row // 2 + 4)
         body_h = text_h + 2 * pad + btn_h
         self.bubble_h = body_h + tail + 4
         self.bubble_below = self.needs_bubble_below()
@@ -610,15 +664,20 @@ class TaoWindow:
         if buttons:
             def answer(ok):
                 self.clear_bubble()
-                on_answer(ok)
+                try:
+                    if on_answer:
+                        on_answer(ok)
+                except Exception as e:               # e.g. the task was removed meanwhile
+                    self.say(str(e) or type(e).__name__)
 
+            bx = cx - row // 2
             for i, (word, value) in enumerate(buttons):
-                bx = cx - 62 + i * 66
-                tag = f"btn_{i}"
-                self.round_rect(c, bx, bottom - pad - 26, bx + 58, bottom - pad, r=8,
-                                fill=ACCENT if value else PAPER, outline=INK, width=2, tags=tag)
-                c.create_text(bx + 29, bottom - pad - 13, text=word, font=FONT,
-                              fill=PAPER if value else INK, tags=tag)
+                tag, main = f"btn_{i}", i == 0
+                self.round_rect(c, bx, bottom - pad - 26, bx + widths[i], bottom - pad, r=8,
+                                fill=ACCENT if main else PAPER, outline=INK, width=2, tags=tag)
+                c.create_text(bx + widths[i] / 2, bottom - pad - 13, text=word, font=FONT,
+                              fill=PAPER if main else INK, tags=tag)
+                bx += widths[i] + 8
                 c.tag_bind(tag, "<Button-1>", lambda _e, v=value: answer(v))
         else:
             c.tag_bind("bubble_body", "<Button-1>", lambda _e: self.clear_bubble())

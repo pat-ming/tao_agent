@@ -92,7 +92,7 @@ def transcript(messages: list[dict]) -> str:
             continue
         for block in content:
             if block.get("type") == "text":
-                lines.append(f"Tao: {block['text']}")
+                lines.append(f"{'User (about a picture)' if message['role'] == 'user' else 'Tao'}: {block['text']}")
             elif block.get("type") == "tool_use":
                 lines.append(f"(Tao used {block['name']} {json.dumps(block.get('input', {}))})")
             elif block.get("type") == "tool_result" and "declined" in str(block.get("content", "")):

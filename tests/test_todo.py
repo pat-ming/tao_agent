@@ -10,10 +10,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import todo
 
 todo.PATH = Path(tempfile.mkdtemp()) / "todo.json"
+todo.news.PATH = todo.PATH.with_name("news.json")
+graded = []                                          # and the grades it has posted
 canvas = []                                          # what the pretend Canvas has
 
 
 def pretend_canvas(path, params):
+    if path == "users/self/graded_submissions":
+        return graded
+    if path == "courses":
+        return [{"id": 1, "name": "Fall_2026.SDS.4010.02 - Probability", "enrollments": [{"type": "student"}],
+                 "term": {"name": "Fall 2026"}}]
     assert path == "planner/items"
     pages = sorted((i for i in canvas if params["start_date"] <= i["plannable_date"][:10] <= params["end_date"]),
                    key=lambda i: i["plannable_date"])
@@ -133,6 +140,11 @@ def test_tao_can_use_it():
     assert "[done]" in todo.todo_update("assignment:1", done=True)
     assert todo.todo_update("assignment:99", done=True).startswith("Failed")
     assert todo.todo_add("x", "soon").startswith("Failed")
+    before = len(todo.load()["items"])
+    last_year = (date.today() - timedelta(days=360)).isoformat()
+    assert "Check the year" in todo.todo_add("Hand it in", last_year) and "Check the year" in todo.todo_update("assignment:1", due=last_year)
+    assert len(todo.load()["items"]) == before
+    assert todo.todo_add("Overdue", (date.today() - timedelta(days=5)).isoformat()).startswith("Added")
 
 
 for name, test in list(globals().items()):

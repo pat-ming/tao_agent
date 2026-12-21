@@ -5,6 +5,8 @@ from browser import (open_tab, navigate, read_page, click, type_text, press_key,
 from skill_loader import read_skill
 from canvas_tools import canvas_due, canvas_announcements
 from study.tools import course_search, course_topics
+from plan import todo_break_down
+from grades import grade_needed_tool, grades_tool
 from todo import todo_add, todo_list, todo_update
 
 IN_FRONT_PROPERTY = {
@@ -36,8 +38,46 @@ TOOL_SCHEMAS = [
                 "title": {"type": "string", "description": "Short, e.g. Email Prof. Lee about the extension"},
                 "due": {"type": "string", "description": DUE_FORMAT},
                 "course": {"type": "string", "description": "Optional course name"},
+                "part_of": {"type": "string", "description": "Optional id of a bigger task on the list that this is a step "
+                                                             "of, when breaking something down"},
             },
             "required": ["title"],
+        },
+    },
+    {
+        "name": "todo_break_down",
+        "description": "Break one task on the to-do list into a few dated steps and add them under it. It reads the "
+                       "assignment on Canvas itself, so call it straight away with the id from todo_list, without looking "
+                       "anything up first. If the task isn't on the list yet, add it with todo_add. It replaces the "
+                       "task's unfinished steps. Use todo_add with part_of only for steps the user names themselves.",
+        "input_schema": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]},
+    },
+    {
+        "name": "grades",
+        "description": "The user's grades, worked out from Canvas the way Canvas does it: every course this term, or one "
+                       "course with its weights, cutoffs and every score. Use it for anything about grades.",
+        "input_schema": {
+            "type": "object",
+            "properties": {"course": {"type": "string", "description": "Optional: words from one course's name or number"}},
+        },
+    },
+    {
+        "name": "grade_needed",
+        "description": "What the user needs on an assignment or exam to finish a course with a certain grade. Always use "
+                       "this for \"what do I need on...\" and \"can I still get...\"; don't do that math yourself. Tell them "
+                       "what it assumed.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "course": {"type": "string", "description": "Words from the course's name or number"},
+                "goal": {"type": "string", "description": "A letter (A-) or a percentage (92)"},
+                "on": {"type": "string", "description": "Which ungraded work, e.g. final exam. Leave out for the one that matters most"},
+                "what_if": {"type": "array", "description": "Scores to assume for other work, if the user gives any",
+                            "items": {"type": "object", "properties": {
+                                "name": {"type": "string"}, "score": {"type": "number", "description": "In points, not percent"}},
+                                "required": ["name", "score"]}},
+            },
+            "required": ["course", "goal"],
         },
     },
     {
@@ -341,8 +381,11 @@ FUNCTIONS = {
     "speak": speak,
     "canvas_due": canvas_due,
     "todo_list": todo_list,
+    "grades": grades_tool,
+    "grade_needed": grade_needed_tool,
     "todo_add": todo_add,
     "todo_update": todo_update,
+    "todo_break_down": todo_break_down,
     "canvas_announcements": canvas_announcements,
     "course_search": course_search,
     "course_topics": course_topics,
@@ -352,9 +395,10 @@ FUNCTIONS = {
 # Every other tool asks Yes/No first.
 # The canvas_ tools open a background tab of their own, but only read through it.
 LOOK_TOOLS = {"describe_tabs", "list_open_apps", "list_installed_apps", "read_page", "read_skill",
-              "canvas_due", "canvas_announcements", "course_search", "course_topics", "todo_list"}
+              "canvas_due", "canvas_announcements", "course_search", "course_topics", "todo_list",
+              "grades", "grade_needed"}
 # Changes that need no Yes/No: only Tao's own to-do list, where you see them at once and can undo them.
-NO_ASK_TOOLS = LOOK_TOOLS | {"todo_add", "todo_update"}
+NO_ASK_TOOLS = LOOK_TOOLS | {"todo_add", "todo_update", "todo_break_down"}
 
 
 # --- APPROVAL TEXT ---
@@ -395,8 +439,11 @@ FRIENDLY = {
     "save_note": 'save a note called "{title}"',
     "canvas_due": "check what's due on Canvas",
     "todo_list": "look at your to-do list",
+    "grades": "look at your grades",
+    "grade_needed": "work out the score you need (goal: {goal})",
     "todo_add": 'add "{title}" to your to-do list',
     "todo_update": "update your to-do list",
+    "todo_break_down": "break a task into steps",
     "canvas_announcements": "read your Canvas announcements",
     "course_search": 'search your course material for "{query}"',
     "course_topics": "look at what your course covered",

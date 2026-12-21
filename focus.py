@@ -32,6 +32,13 @@ class _Process(ctypes.Structure):
     _fields_ = [("high", ctypes.c_uint32), ("low", ctypes.c_uint32)]
 
 
+def idle_seconds() -> float:
+    """How long since you touched the mouse or keyboard."""
+    import Quartz
+    return Quartz.CGEventSourceSecondsSinceLastEventType(Quartz.kCGEventSourceStateHIDSystemState,
+                                                         Quartz.kCGAnyInputEventType)
+
+
 def bring_back(app: tuple[int, str]) -> None:
     """By process id, because several apps can share a bundle id (Tao's goose and window are both Python).
     The modern call, NSRunningApplication.activate, takes a full second from a background process."""

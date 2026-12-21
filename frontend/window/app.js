@@ -8,7 +8,7 @@ const send = message => window.pywebview.api.send(JSON.stringify(message));
 const STARTERS = [
   { icon: "due", title: "What's due this week", ask: "What's due this week? Save it as a checklist, grouped by day." },
   { icon: "missing", title: "Find missing work", ask: "Am I missing any assignments? Check all my courses." },
-  { icon: "grades", title: "Check my grades", short: "Grades", ask: "How are my grades looking in each course?" },
+  { icon: "grades", title: "Check my grades", ask: "How are my grades looking in each course?" },
   { icon: "news", title: "Catch up on announcements", short: "Announcements", ask: "Summarize this week's announcements from my courses." },
   { icon: "explain", title: "Explain a concept…", start: "Explain this to me step by step, with an example: " },
   { icon: "quiz", title: "Quiz me…", start: "Quiz me one question at a time, and tell me what I got wrong, on: " },
@@ -36,6 +36,13 @@ function receive(message) {
     },
     state(m) { state = m; setTheme(m.theme); draw(); },
     home(m) { home = m; drawHome(); },
+    go(m) { show(m.page); },
+    planned(m) { toast(`Added ${m.ids.length} steps to your list.`, () => send({ type: "todo_forget", ids: m.ids })); },
+    grades(m) { drawGrades(m); },
+    course(m) { if (m.turn === turn) drawCourse(m.course); },
+    wrapped(m) { drawWrapped(m); },
+    picture(m) { show("chat"); setPicture(m.url); },
+    picture_data(m) { pictures.set(m.key, m.url); drawn.items = ""; draw(); },
     unsent(m) { if (!$("input").value) fill(m.text); toast("Tao is still busy with the last request."); },
     notes(m) { drawNotes(m.notes); },
     note(m) { if (m.name === note) drawNote(m.text); },
@@ -114,6 +121,7 @@ function draw() {
   $("stop").disabled = stopping;
   $("send").hidden = busy;
   $("ask-first").checked = state.ask_first;
+  for (const box of document.querySelectorAll("[data-choice]")) box.checked = state.settings[box.dataset.choice] === "on";
   drawRecentChats();
 }
 function icon(name) {
@@ -138,6 +146,7 @@ function drawTranscript() {
       out.push(drawSteps(items.slice(first, i + 1), `${state.chat.id}/${first}`));
       continue;
     }
+    if (item.picture) out.push(drawPicture(item.picture));
     out.push(item.kind === "user" ? el("div", { className: "you", textContent: item.text })
                                   : el("div", { className: "prose" }, markdown(item.text)));
   }
@@ -149,6 +158,12 @@ function drawTranscript() {
   }
   if (state.notice) out.push(el("p", { className: "notice", textContent: state.notice }));
   $("transcript").replaceChildren(...out);
+}
+
+const pictures = new Map();                                // "chat/message" -> the picture, asked for once
+function drawPicture(key) {
+  if (!pictures.has(key)) { pictures.set(key, ""); send({ type: "picture_of", key }); }
+  return el("img", { className: "sent", src: pictures.get(key), alt: "What you selected on screen" });
 }
 
 const STEP_COUNTS = { failed: "didn't work", declined: "declined", stopped: "stopped" };   // "1 didn't work"
@@ -210,6 +225,11 @@ function show(name) {
   if (name === "memory") send({ type: "get_memory" });
   if (name === "chat") $("input").focus();
   if (name === "hub") send({ type: "home" });
+  if (name === "grades") {
+    closeCourse();
+    if (!$("grade-list").children.length) $("grade-list").append(el("p", { className: "hint", textContent: "Reading Canvas…" }));
+    send({ type: "grades" });
+  }
   draw();
 }
 
@@ -247,11 +267,24 @@ function grow() {
   $("input").style.height = Math.min($("input").scrollHeight, 200) + "px";
 }
 function ask(text) {
-  if (!text.trim() || !state || state.busy) return;
-  send({ type: "ask", text: text.trim() });
+  if (!state || state.busy || !(text.trim() || picture)) return;
+  send({ type: "ask", text: text.trim() || "Explain this.", picture: !!picture });
+  setPicture("");
   fill("");
   $("scroll").scrollTop = $("scroll").scrollHeight;
 }
+
+// What you selected on screen, waiting to go with your question.
+let picture = "";
+function setPicture(url) {
+  picture = url;
+  $("picture").hidden = !url;
+  $("picture").firstElementChild.src = url || "data:,";
+  $("input").placeholder = url ? "What about it? Return for “Explain this.”" : "Ask Tao anything";
+  if (url) $("input").focus();
+}
+$("picture").lastElementChild.onclick = () => { setPicture(""); send({ type: "drop_picture" }); };
+for (const button of document.querySelectorAll(".point")) button.onclick = () => send({ type: "point", new: "new" in button.dataset });
 
 $("starters").replaceChildren(...STARTERS.map(s =>
   el("button", { onclick: () => s.ask ? ask(s.ask) : fill(s.start) }, icon(s.icon), s.title)));
@@ -323,10 +356,25 @@ function drawHome() {
   $("hub-greeting").textContent = hour < 5 ? "Still up?" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   $("hub-line").textContent = gooseLine();
   drawTodo();
+  drawNews();
+  $("wrap-offer").hidden = !home.wrap;
+  $("wrap-offer").querySelector("h2").textContent = `${home.wrap} Wrapped`;
   $("hub-notes").replaceChildren(...home.notes.map(n =>
     el("button", { textContent: n.title, title: n.title, onclick: () => { show("notes"); openNote(n.name); } })));
   if (!home.notes.length) $("hub-notes").append(el("p", { className: "hint", textContent: "Checklists and summaries Tao saves show up here." }));
 }
+function drawNews() {
+  $("news").hidden = !home.news.length;
+  $("news-list").replaceChildren(...home.news.slice(0, 6).map(n => {
+    const remove = el("button", { className: "quiet", onclick: () => send({ type: "news_dismiss", id: n.id }) }, icon("close"));
+    remove.setAttribute("aria-label", `Dismiss: ${n.text}`);
+    return el("div", { className: "news-item" }, el("div", {},
+      n.url ? el("a", { href: n.url, textContent: n.text }) : el("span", { textContent: n.text }), el("small", { textContent: ago(n.at) })), remove);
+  }));
+  if (home.news.length > 6) $("news-list").append(el("p", { className: "hint", textContent: `and ${home.news.length - 6} more` }));
+}
+$("news-clear").onclick = () => send({ type: "news_dismiss" });
+
 function drawRecentChats() {
   $("hub-chats").replaceChildren(...state.chats.slice(0, 3).map(c => el("button", { textContent: c.title, title: c.title,
     onclick: () => { show("chat"); if (c.id !== state.chat.id) send({ type: "open_chat", id: c.id }); } })));
@@ -376,6 +424,7 @@ function drawTask(task, group) {
   const day = task.due && ["Later", "Overdue", "Finished"].includes(group) ? sayDay(task.due, SHORT) : "";
   const facts = [task.course, [day, sayTime(task.due)].filter(Boolean).join(", "), task.points ? `${task.points} pts` : "",
     task.canvas_due && `Canvas says ${sayDay(task.canvas_due, SHORT)}, ${sayTime(task.canvas_due)}`,
+    task.part_of && `step of ${task.part_of}`, task.steps && `${task.steps[0]} of ${task.steps[1]} steps done`,
     task.missing && !task.submitted && (task.done ? "not turned in on Canvas" : "missing on Canvas")].filter(Boolean).join(" · ");
   const text = el("div", { className: "text" },
     task.url ? el("a", { href: task.url, textContent: task.title, title: "Open in Canvas" }) : el("span", { textContent: task.title }),
@@ -385,7 +434,14 @@ function drawTask(task, group) {
   } else {
     const edit = el("button", { className: "quiet", title: "Edit", onclick: () => editTask(task) }, icon("edit"));
     edit.setAttribute("aria-label", `Edit: ${task.title}`);
-    row.append(box, text, edit);
+    row.append(box, text);
+    if (home.todo.planning.includes(task.id)) row.append(el("small", { textContent: "Breaking it down…" }));
+    else if (!task.done && !task.parent) {
+      const split = el("button", { className: "quiet", title: task.steps ? "Redo the steps" : "Break it down", onclick: () => send({ type: "todo_plan", id: task.id }) }, icon("steps"));
+      split.setAttribute("aria-label", `${split.title}: ${task.title}`);
+      row.append(split);
+    }
+    row.append(edit);
   }
   return row;
 }
@@ -445,11 +501,143 @@ function askFromHome(text) {
 }
 $("hub-ask").onsubmit = event => { event.preventDefault(); askFromHome($("hub-input").value); };
 $("hub-input").onkeydown = event => { if (event.key === "Enter" && (event.isComposing || event.keyCode === 229)) event.preventDefault(); };
-$("chips").replaceChildren(...STARTERS.filter(s => !["due", "missing"].includes(s.icon)).map(s =>       // the list covers those
+$("chips").replaceChildren(...STARTERS.filter(s => !["due", "missing", "grades"].includes(s.icon)).map(s =>       // those are on the page already
   el("button", { onclick: () => { if (s.ask) askFromHome(s.ask); else { $("hub-input").value = s.start; $("hub-input").focus(); } } }, icon(s.icon), s.short || s.title)));
 // Back from logging in to Canvas, or just back: Tao decides whether it's time to check again.
 window.addEventListener("focus", () => { if (page === "hub") send({ type: "home" }); });
 setInterval(() => { if (page === "hub" && home) { drawHome(); send({ type: "home" }); } }, 5 * 60e3);
+
+// ---------- grades ----------
+let turn = 0;              // counts requests for a course, so a late answer to an old one is ignored
+let course = null;         // the open course: { id, scores: {work id: what if}, target, goal }
+const percentText = n => n === null ? "–" : `${n.toFixed(1)}%`;
+
+function problemBox(box, problem, retry) {
+  box.hidden = !problem;
+  if (!problem) return;
+  const login = problem === "login", [text, button] = box.children;
+  text.textContent = login ? "Canvas is logged out." : problem;
+  button.textContent = login ? "Log in to Canvas" : "Try again";
+  button.onclick = () => { if (login) send({ type: "canvas_login" }); else retry(); };
+}
+function drawGrades({ courses, problem }) {
+  $("grades-again").classList.remove("spin");
+  problemBox($("grade-problem"), problem, () => show("grades"));
+  $("grade-list").replaceChildren(...courses.map(c =>
+    el("button", { onclick: () => openCourse(c.id) },
+      el("div", {}, el("strong", { textContent: c.name }), el("small", { textContent: [c.left ? `${c.left} still to be graded` : c.grade === null ? "" : "everything's graded",
+        c.hidden ? "your professor hides the total, so Tao added it up" : ""].filter(Boolean).join(" · ") })),
+      el("span", { className: "grade" }, percentText(c.grade), el("b", { textContent: c.letter })))));
+  if (!courses.length && !problem) $("grade-list").append(el("p", { className: "hint", textContent: "No courses with grades this term." }));
+}
+$("grades-again").onclick = () => { $("grades-again").classList.add("spin"); send({ type: "grades", again: true }); };
+
+function openCourse(id) {
+  course = { id, scores: {}, target: "", goal: "" };
+  $("grade-list-view").hidden = true;
+  $("course-view").hidden = false;
+  $("course-body").replaceChildren(el("p", { className: "hint", textContent: "Reading Canvas…" }));
+  askCourse();
+}
+function closeCourse() {
+  course = null;
+  $("grade-list-view").hidden = false;
+  $("course-view").hidden = true;
+}
+function askCourse() {
+  if (course) send({ type: "course", turn: ++turn, id: course.id, scores: course.scores, target: course.target, goal: course.goal });
+}
+let typing;
+const askSoon = () => { clearTimeout(typing); typing = setTimeout(askCourse, 150); };
+$("course-back").onclick = () => show("grades");
+
+// Drawn once when the course opens; after that only the numbers change, so the box you're typing in stays put.
+function drawCourse(c) {
+  if (!course) return;
+  $("course-canvas").onclick = () => send({ type: "open_link", url: c.url });
+  if (course.drawn !== c.id) { course.drawn = c.id; buildCourse(c); }
+  const body = $("course-body"), trying = c.what_if !== null;
+  body.querySelector(".now b").textContent = `${percentText(trying ? c.what_if : c.grade)} ${trying ? c.what_if_letter : c.letter}`;
+  body.querySelector(".now span").textContent = trying ? `with your guesses (now ${percentText(c.grade)} ${c.letter})` : "so far";
+  body.querySelector(".reset").hidden = !trying;
+  c.groups.forEach((g, i) => {
+    body.querySelector(`[data-group="${i}"]`).textContent = percentText(g.percent);
+    for (const w of g.work) document.getElementById(`w-${w.id}`)?.classList.toggle("dropped", w.dropped);
+  });
+  if (c.goal) {
+    course.target = c.goal.target;
+    body.querySelector("#goal-on").value = c.goal.target;
+    body.querySelector("#goal-answer").replaceChildren(...sayGoal(c));
+  }
+}
+function sayGoal(c) {
+  const g = c.goal, on = c.groups.flatMap(x => x.work).find(w => w.id === g.target), aim = /^[A-F]/.test(g.goal) ? (/^[AF]/.test(g.goal) ? `an ${g.goal}` : `a ${g.goal}`) : g.goal;
+  const main = g.outcome === "needed" ? [el("b", { textContent: percentText(Math.ceil(g.percent * 10 - 1e-6) / 10) }), ` on ${on.name} gets you ${aim}.`]
+    : g.outcome === "safe" ? [el("b", { textContent: "Already yours." }), ` Even a 0 on ${on.name} gets you ${aim}. Honk.`]
+    : [el("b", { textContent: "Out of reach." }), ` Full marks on ${on.name} finishes at ${percentText(g.with_full)}.`];
+  const notes = [g.outcome === "needed" ? `That's ${Math.ceil(g.score * 10 - 1e-6) / 10} of ${g.points} points. A 0 finishes at ${percentText(g.with_zero)}, full marks at ${percentText(g.with_full)}.` : "",
+    g.assumed ? `Assumes ${g.assumed} other ungraded ${g.assumed > 1 ? "things go" : "thing goes"} like your work so far. Type a score below to change that.` : "",
+    on.stand_in ? `${on.name} isn't in Canvas yet, but its weight is.` : ""].filter(Boolean).join(" ");
+  return [el("p", {}, ...main), el("p", { className: "hint", textContent: notes })];
+}
+function buildCourse(c) {
+  const all = c.groups.flatMap(g => g.work), waiting = c.waiting.map(id => all.find(w => w.id === id));
+  const out = [el("h1", { textContent: c.name }),
+    el("div", { className: "now" }, el("b"), el("span", { className: "hint" }), el("button", { className: "reset quiet-text", textContent: "Clear my guesses", onclick: () => openCourse(c.id) }))];
+  for (const text of [c.warning, c.hidden && "Your professor hides the total in Canvas. This is added up from the scores you can see.",
+    !c.has_scheme && "Letters use the usual cutoffs. Canvas has none for this course, so check the syllabus."]) {
+    if (text) out.push(el("p", { className: "hint", textContent: text }));
+  }
+  if (waiting.length) {
+    const goal = el("select", { id: "goal" }, ...c.scheme.map(([name, cutoff]) => el("option", { value: name, textContent: `${name} (${+(cutoff * 100).toFixed(2)}%)` })));
+    const on = el("select", { id: "goal-on" }, ...waiting.map(w => el("option", { value: w.id, textContent: w.name })));
+    goal.setAttribute("aria-label", "Goal"); on.setAttribute("aria-label", "On which assignment");
+    goal.onchange = () => { course.goal = goal.value; askCourse(); };
+    on.onchange = () => { course.target = on.value; askCourse(); };
+    out.push(el("section", { className: "card", id: "goal-card" }, el("div", { className: "goal-row" }, "To finish with", goal, "what do I need on", on, "?"), el("div", { id: "goal-answer" })));
+    if (c.letter) goal.value = c.letter;                   // start from keeping the grade you have
+    course.goal = goal.value;
+    askCourse();
+  }
+  c.groups.forEach((g, i) => {
+    if (!g.work.length) return;
+    out.push(el("section", { className: "card group" },
+      el("div", { className: "bar" }, el("h2", { textContent: g.name }), el("span", { className: "hint" }, g.weight === null ? "" : `${+g.weight.toFixed(2)}% of the grade · `, el("span", { textContent: "–" }))),
+      ...g.work.map(w => {
+        const input = el("input", { type: "number", min: 0, step: "any", inputMode: "decimal", placeholder: w.score === null ? "?" : `${+w.score.toFixed(2)}`, disabled: !w.counts });
+        input.setAttribute("aria-label", `What if: score on ${w.name}`);
+        input.oninput = () => {
+          if (input.value === "" || !(input.valueAsNumber >= 0)) delete course.scores[w.id]; else course.scores[w.id] = input.valueAsNumber;
+          askSoon();
+        };
+        const why = w.excused ? "excused" : !w.counts ? "doesn't count" : w.stand_in ? "not in Canvas yet" : "";
+        return el("div", { className: "work", id: `w-${w.id}` }, el("span", { className: "name" }, w.name, el("small", { textContent: why }), el("small", { className: "is-dropped", textContent: "dropped" })), input, el("span", { className: "of", textContent: `/ ${+w.points.toFixed(2)}` }));
+      })));
+    out.at(-1).querySelector(".bar .hint span").dataset.group = i;
+  });
+  // Groups with nothing in them still need a place for their number.
+  c.groups.forEach((g, i) => { if (!g.work.length) out.push(el("span", { hidden: true })), out.at(-1).dataset.group = i; });
+  $("course-body").replaceChildren(...out);
+}
+
+// ---------- wrapped ----------
+function openWrapped() {
+  const term = home.wrap;
+  $("wrapped-title").textContent = `${term} Wrapped`;
+  $("wrapped-card").hidden = $("wrapped-problem").hidden = true;
+  $("wrapped-wait").hidden = false;
+  show("wrapped");
+  send({ type: "wrapped", term });
+}
+function drawWrapped(m) {
+  $("wrapped-wait").hidden = true;
+  problemBox($("wrapped-problem"), m.problem, openWrapped);
+  $("wrapped-card").hidden = !!m.problem;
+  if (!m.problem) $("wrapped-card").firstElementChild.src = m.url;
+}
+$("wrap-offer").querySelector("button").onclick = openWrapped;
+$("wrapped-copy").onclick = () => send({ type: "wrapped_copy" });
+$("wrapped-save").onclick = () => send({ type: "wrapped_save" });
 
 // ---------- notes ----------
 function drawNotes(notes) {
@@ -502,6 +690,9 @@ for (const button of $("theme").children) button.onclick = () => {
   setTheme(button.dataset.themeChoice);
   send({ type: "set_theme", theme });
 };
+for (const box of document.querySelectorAll("[data-choice]")) {
+  box.onchange = () => send({ type: "set_choice", name: box.dataset.choice, value: box.checked ? "on" : "off" });
+}
 $("ask-first").onchange = () => send({ type: "set_ask_first", on: $("ask-first").checked });
 
 document.addEventListener("click", event => {              // links open in your browser, not in here
