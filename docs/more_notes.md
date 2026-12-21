@@ -9,7 +9,8 @@ extra ideas:
     - in addition have a profanity option for mentally conscious students
 - work focus mode 
     - track if the student's actually working or not? play pipe clang audio effect if student is idle for too long
-    - timers, task list,    
+    - timers, task list, 
+    - blocked websites (classic ones like instagram, youtube, tiktok, etc.)   
 - petting animation
 
 
