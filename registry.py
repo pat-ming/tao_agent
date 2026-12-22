@@ -8,6 +8,7 @@ from study.tools import course_search, course_topics
 from plan import todo_break_down
 from grades import grade_needed_tool, grades_tool
 from todo import todo_add, todo_list, todo_update
+from tutor import board_write
 
 IN_FRONT_PROPERTY = {
     "type": "boolean",
@@ -145,6 +146,38 @@ TOOL_SCHEMAS = [
                 "course": {"type": "string", "description": "Course name, number or id"},
                 "topic": {"type": "string", "description": "Optional: a topic id or name from the outline"},
             },
+        },
+    },
+    {
+        "name": "board_write",
+        "description": "Tutor mode only: write steps on your board in the Tao window. The student sees one step at a "
+                       "time and moves on when ready, while you stand beside the step and say its line. With a title "
+                       "it starts a new lesson (the board is wiped); without one the steps are added to the lesson.",
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "Only to start a new lesson, e.g. Moment generating functions"},
+                "steps": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "write": {"type": "string", "description": "What goes on the board: short. Markdown, with "
+                                                                         "LaTeX in $...$ or $$...$$."},
+                            "say": {"type": "string", "description": "What you say while pointing at it: one or two short "
+                                                                       "plain sentences, no LaTeX. At most 200 characters."},
+                            "ask": {"type": "boolean", "description": "True if this step is a question for the student "
+                                                                        "to answer before going on."},
+                        },
+                        "required": ["write", "say"],
+                    },
+                },
+                "after": {"type": "integer", "description": "Add the steps right after this step number instead of at the "
+                                                            "end, e.g. to break down a step the student is lost on."},
+                "replace": {"type": "integer", "description": "Rewrite this step number with the one step given, to put "
+                                                              "right a mistake on the board."},
+            },
+            "required": ["steps"],
         },
     },
     {
@@ -362,6 +395,7 @@ TOOL_SCHEMAS = [
 
 # What actually runs.
 FUNCTIONS = {
+    "board_write": board_write,
     "open_url": open_url,
     "open_app": open_app,
     "quit_app": quit_app,
@@ -397,8 +431,8 @@ FUNCTIONS = {
 LOOK_TOOLS = {"describe_tabs", "list_open_apps", "list_installed_apps", "read_page", "read_skill",
               "canvas_due", "canvas_announcements", "course_search", "course_topics", "todo_list",
               "grades", "grade_needed"}
-# Changes that need no Yes/No: only Tao's own to-do list, where you see them at once and can undo them.
-NO_ASK_TOOLS = LOOK_TOOLS | {"todo_add", "todo_update", "todo_break_down"}
+# Changes that need no Yes/No: only Tao's own to-do list and board, where you see them at once and can undo them.
+NO_ASK_TOOLS = LOOK_TOOLS | {"todo_add", "todo_update", "todo_break_down", "board_write"}
 
 
 # --- APPROVAL TEXT ---
@@ -447,6 +481,8 @@ FRIENDLY = {
     "canvas_announcements": "read your Canvas announcements",
     "course_search": 'search your course material for "{query}"',
     "course_topics": "look at what your course covered",
+    "board_write": lambda steps, title="", after=None, replace=None: (f'start a lesson on the board: "{title}"' if title
+                                                                       else "fix a step on the board" if replace else "write on the board"),
 }
 
 def describe_call(name: str, inputs: dict) -> str:

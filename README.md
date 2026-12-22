@@ -47,6 +47,14 @@ What the goose does by himself (`watch.py`), while Tao is open:
   coming due wakes him; dragging him doesn't. Thirty quiet seconds later he's back in bed. Settings can turn it off. From 8pm, **Send Tao to bed** on Home
   sends him early.
 
+- **Tutor mode** (`tutor.py`): switch it on in the goose's right-click menu, on the Board page, or in Settings. Tao then teaches
+  on a board of his own (the Board page) instead of answering in a bubble: one step at a time, with real formulas ($...$ is
+  drawn by KaTeX, chemistry included), a question for you every few steps, and "I'm lost" to have a step redone more slowly.
+  The goose stands beside the step he's explaining and says its line. He knows where the step is because he wrote it: the
+  page reports each step's place, so nothing is found by looking at the screen. Lessons are written by Claude Sonnet 5.5
+  (a few cents each) and use your course material where it's been built. If a problem is graded work he teaches the method
+  on a similar one and has you do yours; "Don't do my graded work for me" in Settings turns that off, for testing.
+
 **Explain something on screen:** in the goose's right-click menu, or next to the chat box. Drag a box around anything and ask about it
 (`point.py`). Only what you select is captured, it goes to Claude with your question, and it's kept in that chat until you delete the chat.
 The app running Tao needs Screen Recording permission.
@@ -57,12 +65,13 @@ How it fits together:
   They're two processes because Tk and the web view each need to be a main thread. They talk over pipes, not a
   localhost server, so websites can't reach Tao.
 - `frontend/window/markdown.js` never turns text into HTML, because a web page Tao quoted must not be able to run code here and click Yes.
+  Formulas on the board are drawn by KaTeX (`frontend/window/katex/`, MIT license) with `trust` off, so a formula can't carry links, pictures or HTML.
 - Chats are saved in `chats/` (gitignored, readable only by you). They include what Tao read on web pages, such as grades. Delete one with the × next to it.
 - `paths.py` decides where chats and memory go: this folder when run from source, `~/Library/Application Support/Tao` in a packaged app.
 
 `python tests/test_session.py` tests the shared parts without using the API, and `test_todo`, `test_plan`,
-`test_grades`, `test_watch`, `test_goose`, `test_skills` and `test_wrapped` in the same folder test the to-do list, breaking tasks down, grade math,
-reminders and alerts, how the goose tells you, and the Wrapped card.
+`test_grades`, `test_watch`, `test_goose`, `test_skills`, `test_tutor` and `test_wrapped` in the same folder test the to-do list, breaking tasks down, grade math,
+reminders and alerts, how the goose tells you (and stands at the board), tutor mode, and the Wrapped card.
 
 ## Study helper (in progress)
 

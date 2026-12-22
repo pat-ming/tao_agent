@@ -19,6 +19,9 @@ Bedtime (self.bed), from 10pm to 6am once you've left him alone for 30 seconds, 
   away      -> (off screen)      fetching his things
   returning -> carry_left/right  back with a blanket in his beak and a pillow under his wing
   asleep    -> sleep_left/right  until you click him, ask for something, or he has news. Dragging doesn't wake him.
+
+Tutor mode (tutor.py): while the board in the Tao window shows a lesson, he stands beside its current step, facing it,
+and says that step's line in a bubble with Next and I'm lost. The window says where the step is (self.spot).
 """
 import json
 import math
@@ -35,6 +38,7 @@ from pathlib import Path
 from PIL import Image
 
 import settings
+import tutor
 from core.session import Session
 from frontend.app_window import AppWindow
 from study.daily import Daily, load_state as daily_state
@@ -72,6 +76,12 @@ BED_CHECK_EVERY = 5                     # seconds
 BED_STEP = 8                            # px per frame: he walks to bed faster than he strolls
 BED_AWAY = 1.5                          # seconds off screen, fetching the blanket and pillow
 BED_INSET = 110                         # how far in from the edge he lies down
+TEACH_GAP = 6                           # px between him and the step he's explaining
+TEACH_BEAK = 40                         # how far down the sprite his beak is, to line it up with the step's first line
+TEACH_LINE = 26                         # how far down a step its first line is
+TEACH_SPEED, TEACH_TIME = 700, (0.35, 1.0)   # px per second from step to step, and the fewest and most seconds it takes
+TEACH_MAX_CHARS = 500                   # an answer at the board may run longer than other bubbles before it's cut
+TEACH_CHECK_EVERY = 1                   # seconds: his lesson bubble comes back after something else was said
 QUACK_SECONDS = 1.2
 BUBBLE_MAX_CHARS = 280
 
@@ -128,6 +138,8 @@ class TaoWindow:
         self.session.listeners.append(lambda kind, payload: self.events.put((kind, payload)))
         self.app_window = AppWindow(self.session)
         self.app_window.send_to_bed = lambda: self.events.put(("bed", None))
+        self.app_window.board_at = lambda rect: self.events.put(("spot", rect))
+        tutor.listeners.append(lambda: self.events.put(("tutor", None)))
         self.daily = Daily(lambda text: self.events.put(("news", {"text": text})))
         self.watcher = Watcher(lambda item: self.events.put(("news", item)),
                                daily_is_on=lambda: bool(daily_state()["follow"]),
@@ -177,6 +189,13 @@ class TaoWindow:
         self.bed = None                             # None (up), "leaving", "away", "returning" or "asleep"
         self.bed_side = 1                           # the side of the screen he went to: -1 left, 1 right
         self.last_used = time.monotonic()           # when you last did something with him
+        self.spot = None                            # where the board's current step is on screen: [x, y, w, h], or None
+        self.stood_for = None                       # the place he last went to stand, so a drag isn't undone
+        self.lesson_bubble = False                  # the bubble showing is the current step's
+        self.reply, self.reply_for = None, None     # what he last answered in tutor mode, and the step it was about
+        self.board_before = 0                       # tutor.board["changes"] when the request began
+        self.tutor_was = tutor.is_on()
+        self.tutor_var = tk.BooleanVar(value=self.tutor_was)
 
         # Bound on the whole canvas (not the "sprite" tag): the sprite's rectangles are redrawn
         # every frame, and a drag shouldn't break when the shape under the mouse is replaced.
@@ -195,6 +214,8 @@ class TaoWindow:
         self.menu.add_command(label="Open Tao", command=self.app_window.open)
         self.menu.add_command(label="Ask Tao…", command=self.ask)
         self.menu.add_command(label="Explain something on screen…", command=self.point)
+        self.menu.add_checkbutton(label="Tutor mode", variable=self.tutor_var,
+                                  command=lambda: tutor.set_on(self.tutor_var.get()))
         self.menu.add_command(label="Forget this conversation", command=self.forget)
         self.menu.add_separator()
         self.menu.add_command(label="Quit Tao", command=self.quit)
@@ -209,6 +230,7 @@ class TaoWindow:
         self.schedule_wander()
         self.schedule_flight()
         self.schedule_bed()
+        self.schedule_teach()
         self.daily.start()
         self.watcher.start()
         self.root.mainloop()
@@ -280,6 +302,7 @@ class TaoWindow:
         if self.ask_open:
             self.ask_box.withdraw()
             self.ask_open = False
+            self.teach()                             # the step's bubble made way for the box
 
     def start_request(self, text: str) -> None:
         if not self.session.ask(text, "bubble"):     # the Tao window got in first
@@ -321,6 +344,13 @@ class TaoWindow:
             self.wake()
         if self.news and self.is_free() and self.bubble_spec is None:
             self.tell_news(self.news.pop(0))
+        elif self.teaching() and self.lesson_bubble and not self.session.busy and self.flight is None:
+            # Mid-lesson, only something that's due interrupts. The rest waits until the board is put away.
+            due = next((item for item in self.news if item.get("come")), None)
+            if due is not None:
+                self.news.remove(due)
+                due.pop("come")                      # he's already beside you
+                self.tell_news(due)
         self.root.after(50, self.poll)
 
     def tell_news(self, item: dict) -> None:
@@ -351,9 +381,17 @@ class TaoWindow:
         if kind == "bed":
             self.sent_to_bed()
             return
+        if kind == "spot":                           # the window, many times while it's dragged about: not you using him
+            self.spot = payload
+            self.teach()
+            return
+        if kind == "tutor":
+            self.tutor_changed()
+            return
         if kind != "news":                           # a request, from here or the Tao window
             self.wake()
         if kind == "started":
+            self.reply, self.board_before = None, tutor.board["changes"]
             if self.wander_to is not None and not self.off_screen():     # if he's off fetching his blanket, he keeps coming
                 self.stop_wandering()
         elif kind == "thinking":
@@ -375,6 +413,9 @@ class TaoWindow:
         elif kind in ("tao", "stopped"):
             if self.in_window():
                 self.quack_until = time.monotonic() + QUACK_SECONDS
+            elif kind == "tao" and self.teaching():  # stays in the step's bubble, with its buttons, until they move on
+                self.reply = payload
+                self.quack_until = time.monotonic() + QUACK_SECONDS
             else:
                 self.say(payload)
         elif kind == "confirm":
@@ -390,6 +431,10 @@ class TaoWindow:
             self.state = "idle"
             if self.thinking_bubble:
                 self.clear_bubble()
+            if tutor.board["changes"] != self.board_before:      # he wrote on the board: the new step speaks for itself
+                self.reply = None
+            self.reply_for = (tutor.board["changes"], tutor.board["at"])
+            self.teach()
         elif kind == "news":
             self.news.append(payload)
         # The rest ("wants", "result", "time", "changed") is only for the terminal log and the window.
@@ -421,6 +466,8 @@ class TaoWindow:
             return "quack_down"
         if self.flight is not None:
             return f"fly_{side}"
+        if self.teaching() and self.wander_to is None:
+            return "fly_down" if self.state == "working" else "idle_right"     # he stays by his step, facing it
         if self.state == "thinking" or self.wander_to is not None:
             return f"walk_{side}"
         if self.state == "working":
@@ -428,6 +475,75 @@ class TaoWindow:
         if now < self.face_side_until:              # just finished a stroll: look that way a moment
             return f"idle_{side}"
         return "idle_down"
+
+    # ---------- tutor mode ----------
+    def teaching(self) -> bool:
+        """Is he at the board? Only while it's showing a lesson: otherwise he's an ordinary goose, tutor mode or not."""
+        return self.spot is not None and self.bed is None and self.tutor_was and bool(tutor.board["steps"])
+
+    def beside_step(self) -> tuple[int, int]:
+        """Standing left of the step, beak level with its first line."""
+        x, y = self.spot[0] - SPRITE_PX - TEACH_GAP, self.spot[1] + TEACH_LINE - TEACH_BEAK
+        sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        return int(min(max(x, 0), sw - SPRITE_PX)), int(min(max(y, SCREEN_TOP), sh - SPRITE_PX))
+
+    def schedule_teach(self) -> None:
+        self.root.after(TEACH_CHECK_EVERY * 1000, self.schedule_teach)
+        self.teach()
+
+    def teach(self) -> None:
+        """Go to the board's current step and say its line. Called whenever something may have changed, and every
+        second besides: the step's bubble gives way to anything else he says, then comes back."""
+        if not self.teaching():
+            if self.lesson_bubble:
+                self.clear_bubble()
+            self.stood_for = None
+            return
+        target = self.beside_step()
+        if target != self.stood_for and self.drag is None:       # once per place: if you drag him off, he stays off
+            self.stood_for = target
+            if self.wander_to is not None:
+                self.stop_wandering()
+            self.start_flight(*target, quick=True)
+        busy = self.session.busy or self.ask_open or self.pending_confirm is not None or self.flight is not None
+        if busy or (self.bubble_spec is not None and not self.lesson_bubble):
+            return                                               # he's on his way, or something else is being said
+        step, here = tutor.current(), (tutor.board["changes"], tutor.board["at"])
+        text = self.reply if self.reply and self.reply_for == here else step["say"]
+        if len(text) > TEACH_MAX_CHARS:
+            text = text[: TEACH_MAX_CHARS - 1] + "…"
+        first = ("Answer", "answer") if step["ask"] else ("Ask Tao", "answer") if tutor.is_last() else ("Next", "next")
+        buttons = (first, ("I'm lost", "lost"))
+        if self.lesson_bubble and self.bubble_spec[:2] == (text, buttons):
+            return
+        self.quack_until = time.monotonic() + QUACK_SECONDS
+        self.show_bubble(text, buttons=buttons, on_answer=self.lesson_answer, most=TEACH_MAX_CHARS)
+        self.lesson_bubble = True
+
+    def lesson_answer(self, value: str) -> None:
+        if value == "next":
+            tutor.go(1)
+        elif value == "lost":
+            self.start_request(tutor.lost_words())
+        else:
+            self.ask()
+
+    def tutor_changed(self) -> None:
+        """The mode was switched (here or in the window), or the board changed."""
+        on = tutor.is_on()
+        self.tutor_var.set(on)
+        if on != self.tutor_was:
+            self.tutor_was = on
+            self.wake()
+            if on:
+                if self.session.chat["messages"] and not self.session.busy:
+                    self.session.switch_to(None)     # a lesson gets a chat of its own
+                    tutor.clear()
+                self.app_window.open({"type": "go", "page": "board"})
+                self.say("Tutor mode! What are we learning?")
+            else:
+                self.say("Class dismissed.")
+        self.teach()
 
     def tick(self) -> None:
         name = self.current_anim()
@@ -463,9 +579,9 @@ class TaoWindow:
         self.wander_to = min(max(self.x + self.direction * dist, 0), max_x)
 
     def is_free(self) -> bool:
-        """Nothing going on: no request, no drag, Ask box closed, not already strolling or flying."""
+        """Nothing going on: no request, no drag, Ask box closed, not already strolling or flying, not at the board."""
         return not (self.session.busy or self.state != "idle" or self.drag is not None or self.ask_open
-                    or self.wander_to is not None or self.flight is not None or self.bed is not None)
+                    or self.wander_to is not None or self.flight is not None or self.bed is not None or self.teaching())
 
     def wander_step(self) -> None:
         step = min(WALK_STEP, abs(self.wander_to - self.x))
@@ -589,29 +705,34 @@ class TaoWindow:
                 return x, y
         return None
 
-    def start_flight(self, x1: int, y1: int) -> None:
+    def start_flight(self, x1: int, y1: int, quick: bool = False) -> None:
         """Plan the path, then let fly_step move along it.
 
         The path is a quadratic Bezier curve: it starts at Tao, ends at the landing spot, and is
         pulled toward a third "control" point it never actually touches. Putting that point beside
         the straight line (and a bit higher) bends the path into an arc, like a bird swooping
-        rather than a cursor sliding."""
+        rather than a cursor sliding. quick: a hop from one step of the board to the next, nearly straight."""
         x0, y0 = self.x, self.y
         dist = math.hypot(x1 - x0, y1 - y0)
+        if dist < 1:
+            return
         # A unit vector at right angles to the straight line, to push the control point sideways.
         px, py = -(y1 - y0) / dist, (x1 - x0) / dist
-        bend = random.uniform(0.15, 0.3) * dist * random.choice((-1, 1))
+        bend = (0.08 if quick else random.uniform(0.15, 0.3)) * dist * random.choice((-1, 1))
         cx = (x0 + x1) / 2 + px * bend
-        cy = (y0 + y1) / 2 + py * bend - 0.15 * dist   # minus = up: climb, then glide down to land
+        cy = (y0 + y1) / 2 + py * bend - (0 if quick else 0.15) * dist   # minus = up: climb, then glide down to land
         # The curve never leaves the triangle of its three points, so keeping the control point
         # on screen keeps the whole flight on screen.
         cx = min(max(cx, 0), self.root.winfo_screenwidth() - SPRITE_PX)
         cy = min(max(cy, SCREEN_TOP), self.root.winfo_screenheight() - SPRITE_PX)
-        duration = min(max(dist / FLY_SPEED, FLY_TIME[0]), FLY_TIME[1])
+        duration = (min(max(dist / TEACH_SPEED, TEACH_TIME[0]), TEACH_TIME[1]) if quick
+                    else min(max(dist / FLY_SPEED, FLY_TIME[0]), FLY_TIME[1]))
         self.direction = 1 if x1 >= x0 else -1          # face the way he's going
+        flying = self.flight is not None                # already in the air: fly_step is running, and takes the new path
         self.flight = {"start": time.monotonic(), "duration": duration,
-                       "path": ((x0, y0), (cx, cy), (x1, y1)), "beats": round(duration * 2.5)}
-        self.fly_step()
+                       "path": ((x0, y0), (cx, cy), (x1, y1)), "beats": 0 if quick else round(duration * 2.5)}
+        if not flying:
+            self.fly_step()
 
     def fly_step(self) -> None:
         f = self.flight
@@ -640,6 +761,9 @@ class TaoWindow:
         self.flight = None
         self.home_x = self.x                             # pacing while thinking centers on the new spot
         self.face_side_until = time.monotonic() + 2.5    # look the way he flew for a moment
+        if self.teaching():
+            self.direction = 1                           # the board is on his right
+            self.teach()
 
     def draw_sprite(self, runs) -> None:
         c = self.canvas
@@ -724,14 +848,14 @@ class TaoWindow:
 
     # ---------- speech bubble ----------
     def show_bubble(self, text: str, seconds: float | None = None,
-                    buttons: tuple = (), on_answer=None) -> None:
+                    buttons: tuple = (), on_answer=None, most: int = BUBBLE_MAX_CHARS) -> None:
         interrupted = self.telling
         self.clear_bubble()
         if interrupted is not None:                 # you hadn't answered yet: tell you again afterwards
             self.news.insert(0, interrupted)
-        if len(text) > BUBBLE_MAX_CHARS:
+        if len(text) > most:
             more = "" if buttons else " (Right-click me and Open Tao to read the rest.)"
-            text = text[: BUBBLE_MAX_CHARS - 1] + "…" + more
+            text = text[: most - 1] + "…" + more
         self.bubble_spec = (text, buttons, on_answer)
         self.render_bubble()
         self.bubble_win.deiconify()
@@ -749,7 +873,7 @@ class TaoWindow:
         self.bubble.delete("all")
         self.bubble_win.withdraw()
         self.bubble_spec = self.telling = None
-        self.thinking_bubble = False
+        self.thinking_bubble = self.lesson_bubble = False
 
     def needs_bubble_below(self) -> bool:
         return self.y + self.head_top - self.bubble_h < SCREEN_TOP

@@ -12,6 +12,7 @@ from types import SimpleNamespace as Obj
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import settings
+import tutor
 from frontend import tao_window
 from frontend.tao_window import BED_AFTER, BED_INSET, SPRITE_PX, TaoWindow
 
@@ -43,6 +44,10 @@ class Goose(TaoWindow):
         self.bubble = Obj(delete=lambda _what: None)
         self.bubble_win = Obj(withdraw=lambda: None, deiconify=lambda: None, lift=lambda: None, wm_attributes=lambda *a: None)
         self.marked, self.clock = 0.0, None
+        self.spot, self.stood_for, self.lesson_bubble, self.reply, self.reply_for = None, None, False, None, None
+        self.board_before, self.tutor_was, self.tutor_var, self.requests = 0, False, Obj(set=lambda on: None), []
+        self.session.chat, self.session.switch_to = {"messages": []}, lambda chat: None
+        self.app_window.open = lambda *messages: None
         self.session.busy = False
     def hour(self): return self.clock if self.clock is not None else (23 if self.night else 12)
     def idle_for(self): return self.idle if self.last_used < self.marked else 0.0      # anything he's used for resets it
@@ -73,6 +78,7 @@ class Goose(TaoWindow):
         self.on_drag(Obj(x_root=dx, y_root=dy))
         self.on_release(Obj(state=0, x_root=dx, y_root=dy))
     def render_bubble(self): pass
+    def start_request(self, text): self.requests.append(text)
     def move_window(self): pass
     def look(self):
         self.poll()
@@ -321,6 +327,192 @@ def test_grabbed_on_the_way_to_bed():
     assert goose.anim == "idle_down"
 
 
+# ---------- tutor mode ----------
+LESSON = [{"write": "$M(t) = E[e^{tX}]$", "say": "This is the definition."},
+          {"write": "Differentiate at 0.", "say": "Each derivative gives a moment."},
+          {"write": "What is $M'(0)$?", "say": "Try it.", "ask": True}]
+STEP = [600, 300, 500, 80]                           # where the window says the current step is
+
+def at_the_board(steps=LESSON, **screen) -> Goose:
+    goose = Goose(**screen)
+    tutor.set_on(True)
+    tutor.board_write(steps, "Moment generating functions")
+    goose.events.put(("tutor", None))
+    goose.look()
+    goose.clear_bubble()                             # "Tutor mode! What are we learning?" has had its few seconds
+    goose.events.put(("spot", STEP))
+    goose.look()
+    goose.finish_flight()
+    goose.quack_until = 0.0
+    goose.frames(1)
+    return goose
+
+def press(goose, word):
+    """Press a button in his bubble."""
+    text, buttons, answer = goose.bubble_spec
+    goose.clear_bubble()
+    answer(dict(buttons)[word])
+    goose.events.put(("tutor", None))                # tutor.py tells him when the board changes
+    goose.look()
+    goose.quack_until = 0.0
+
+
+def test_stands_beside_the_step_and_says_its_line():
+    goose = at_the_board()
+    assert (goose.x, goose.y) == (600 - SPRITE_PX - 6, 300 + 26 - 40), "left of the step, beak level with its first line"
+    assert goose.anim == "idle_right", "facing the board"
+    assert goose.bubble_spec[:2] == ("This is the definition.", (("Next", "next"), ("I'm lost", "lost")))
+    assert goose.bubble_timer is None and not goose.is_free(), "stays until you move on, and he doesn't wander off"
+    press(goose, "Next")
+    assert tutor.view()["at"] == 1 and goose.bubble_spec[0] == "Each derivative gives a moment."
+    goose.events.put(("spot", [600, 420, 500, 60]))
+    goose.look()
+    assert goose.flight, "the next step is lower down: he goes to it"
+    goose.finish_flight()
+    assert (goose.x, goose.y) == (600 - SPRITE_PX - 6, 420 + 26 - 40) and goose.direction == 1
+    press(goose, "Next")
+    assert goose.bubble_spec[:2] == ("Try it.", (("Answer", "answer"), ("I'm lost", "lost"))), "a question: no Next"
+    press(goose, "Answer")
+    assert goose.asked == 1
+    goose.teach()
+    press(goose, "I'm lost")
+    assert goose.requests == [tutor.lost_words()] and "step 3" in goose.requests[0]
+
+
+def test_the_last_step_offers_to_ask():
+    goose = at_the_board(LESSON[:1])
+    assert goose.bubble_spec[1][0] == ("Ask Tao", "answer")
+
+
+def test_follows_the_window_and_stays_on_screen():
+    goose = at_the_board()
+    for spot in ([900, 500, 400, 80], [40, 100, 400, 80], [1400, 880, 400, 80], [300, 10, 400, 80]):
+        goose.events.put(("spot", spot))
+        goose.look()
+        if goose.flight:
+            goose.finish_flight()
+        assert 0 <= goose.x <= 1440 - SPRITE_PX and tao_window.SCREEN_TOP <= goose.y <= 900 - SPRITE_PX, spot
+    goose.events.put(("spot", STEP))
+    goose.look()
+    goose.events.put(("spot", [700, 300, 500, 80]))  # the window is being dragged: a new place before he's landed
+    goose.look()
+    goose.finish_flight()
+    assert goose.x == 700 - SPRITE_PX - 6 and goose.flight is None
+
+
+def test_dragged_away_he_stays_away():
+    goose = at_the_board()
+    goose.carry(-200, 100)
+    where = (goose.x, goose.y)
+    goose.teach()
+    goose.look()
+    assert (goose.x, goose.y) == where and goose.flight is None and goose.bubble_spec, "but he keeps teaching from there"
+
+
+def test_his_answer_stays_in_the_bubble_until_you_move_on():
+    goose = at_the_board()
+    goose.session.busy = True
+    for event in (("started", None), ("thinking", ""), ("tao", "Yes, exactly right!")):
+        goose.events.put(event)
+    goose.look()
+    goose.session.busy = False
+    goose.events.put(("done", None))
+    goose.look()
+    assert goose.bubble_spec[:2] == ("Yes, exactly right!", (("Next", "next"), ("I'm lost", "lost"))) and goose.bubble_timer is None
+    goose.quack_until = 0.0
+    press(goose, "Next")
+    assert goose.bubble_spec[0] == "Each derivative gives a moment."
+    goose.session.busy = True
+    for event in (("started", None), ("tao", "long " * 80), ("tao", "long " * 200)):
+        goose.events.put(event)
+    goose.session.busy = False
+    goose.events.put(("done", None))
+    goose.look()
+    assert len(goose.bubble_spec[0]) == 500 and goose.bubble_spec[0].endswith("…"), "more room than other bubbles, but not endless"
+
+
+def test_new_steps_speak_for_themselves():
+    goose = at_the_board(LESSON[:1])
+    goose.session.busy = True
+    goose.events.put(("started", None))
+    goose.look()
+    tutor.board_write([{"write": "More", "say": "Here's the next part."}])
+    goose.events.put(("tutor", None))
+    goose.events.put(("tao", "On the board."))
+    goose.session.busy = False
+    goose.events.put(("done", None))
+    goose.look()
+    assert goose.bubble_spec[0] == "Here's the next part.", "not the few words he ended his turn with"
+
+
+def test_only_something_due_interrupts_a_lesson():
+    goose = at_the_board()
+    goose.events.put(("news", {"text": "A grade was posted"}))
+    goose.look()
+    assert goose.bubble_spec[0] == "This is the definition." and len(goose.news) == 1, "an alert waits"
+    goose.events.put(("news", reminder()))
+    goose.look()
+    assert goose.bubble_spec[0] == "Essay is due" and goose.flight is None, "said where he stands"
+    press(goose, "Did it")
+    goose.teach()
+    assert goose.bubble_spec[0] == "This is the definition.", "and back to the lesson"
+    goose.events.put(("spot", None))                 # the board is put away
+    goose.look()
+    goose.look()
+    assert goose.bubble_spec[0] == "A grade was posted"
+
+
+def test_something_else_said_then_back_to_the_step():
+    goose = at_the_board()
+    goose.say("One thing at a time!")
+    goose.teach()
+    assert goose.bubble_spec[0] == "One thing at a time!"
+    goose.clear_bubble()                             # its few seconds are up
+    goose.teach()
+    assert goose.bubble_spec[0] == "This is the definition."
+
+
+def test_no_bed_at_the_board_and_an_ordinary_goose_away_from_it():
+    goose = at_the_board()
+    goose.night = True
+    goose.rest(BED_AFTER)
+    goose.maybe_bed()
+    assert goose.bed is None, "not in the middle of a lesson"
+    goose.events.put(("spot", None))                 # another page, or the window is closed
+    goose.look()
+    assert goose.bubble_spec is None and goose.is_free()
+    goose.rest(BED_AFTER)
+    goose.maybe_bed()
+    assert goose.bed == "leaving"
+
+
+def test_switching_tutor_mode():
+    goose = Goose()
+    opened, chats = [], []
+    goose.app_window.open = lambda *messages: opened.append(messages)
+    goose.session.chat, goose.session.switch_to = {"messages": ["old"]}, chats.append
+    tutor.set_on(False)
+    tutor.board_write  # (off: nothing on the board)
+    tutor.set_on(True)
+    goose.events.put(("tutor", None))
+    goose.look()
+    assert opened == [({"type": "go", "page": "board"},)] and chats == [None], "the board opens, in a chat of its own"
+    assert goose.bubble_spec[0] == "Tutor mode! What are we learning?"
+    goose.events.put(("tutor", None))                # the board changing isn't the mode changing
+    goose.look()
+    assert len(opened) == 1
+    tutor.board_write(LESSON, "MGFs")
+    goose.clear_bubble()
+    goose.events.put(("spot", STEP))
+    goose.look()
+    goose.finish_flight()
+    assert goose.lesson_bubble
+    tutor.set_on(False)
+    goose.events.put(("tutor", None))
+    goose.look()
+    assert goose.bubble_spec[0] == "Class dismissed." and not goose.teaching()
+
+
 def test_random_evenings():
     """Thousands of random clicks, drags, requests, news and clock changes: he never ends up lost or stuck."""
     rng = random.Random(7)
@@ -353,6 +545,16 @@ def test_random_evenings():
                 goose.events.put(("done", None))
             elif act < .34 and goose.bubble_spec:
                 goose.clear_bubble()
+            elif act < .40:                              # the board comes and goes, and its step moves about
+                goose.events.put(("spot", rng.choice([None, [rng.randint(-50, width), rng.randint(0, 900), 400, 80]])))
+            elif act < .43:
+                tutor.set_on(rng.random() < .6)
+                goose.events.put(("tutor", None))
+            elif act < .46 and tutor.is_on():
+                tutor.board_write(LESSON, "A lesson") if rng.random() < .5 else tutor.go(rng.choice([-1, 1]))
+                goose.events.put(("tutor", None))
+            elif act < .50 and goose.lesson_bubble:
+                press(goose, rng.choice([word for word, _ in goose.bubble_spec[1]]))
             goose.maybe_bed()
             goose.look()
             if rng.random() < .7:
@@ -363,6 +565,8 @@ def test_random_evenings():
             where = (evening, moment, goose.bed, goose.x)
             assert goose.anim in ANIMS, where
             assert goose.bed in (None, "leaving", "away", "returning", "asleep"), where
+            if goose.lesson_bubble:
+                assert goose.teaching() and goose.bubble_spec[2] == goose.lesson_answer, where
             if goose.bed == "asleep":
                 slept += 1
                 assert goose.night and not goose.session.busy and goose.state == "idle" and goose.bubble_spec is None, \
@@ -374,6 +578,7 @@ def test_random_evenings():
         # whatever happened, a quiet night ends with him asleep on screen
         goose.session.busy, goose.night = False, True
         goose.events.put(("done", None))
+        goose.events.put(("spot", None))                 # the board is put away for the night
         for _ in range(900):
             goose.clear_bubble()
             goose.news.clear()

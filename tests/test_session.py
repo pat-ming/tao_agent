@@ -292,7 +292,7 @@ def test_prompt_stays_the_same_within_a_chat():
 
 
 def test_theme_is_remembered():
-    assert settings.load() == {"theme": "night", "reminders": "on", "alerts": "on", "sleep": "on"}, "night until you choose"
+    assert settings.load() == {"theme": "night", "reminders": "on", "alerts": "on", "sleep": "on", "tutor": "off", "own_work": "on"}, "night until you choose"
     settings.save("theme", "day")
     assert settings.load()["theme"] == "day"
     for bad in ('{"theme": "neon"}', "[]", "not json"):

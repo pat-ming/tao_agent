@@ -5,8 +5,9 @@
 <!-- Only our own files run here, and nothing loads from the web: this page can approve Tao's actions.
      ('unsafe-eval' is for pywebview, which builds its bridge with new Function.) -->
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src file: 'unsafe-eval'; style-src file: 'unsafe-inline'; img-src data:; form-action 'none'; base-uri 'none'">
+      content="default-src 'none'; script-src file: 'unsafe-eval'; style-src file: 'unsafe-inline'; img-src data:; font-src file:; form-action 'none'; base-uri 'none'">
 <title>Tao</title>
+<link rel="stylesheet" href="katex/katex.min.css">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -32,6 +33,7 @@
   <symbol id="i-grades" viewBox="0 0 24 24"><path d="M4 20h16M7 16v-4M12 16V5M17 16V9"/></symbol>
   <symbol id="i-news" viewBox="0 0 24 24"><path d="M4 10v4h3l9 4.5v-13L7 10zM19.5 10v4M8 14.5V20h3v-4"/></symbol>
   <symbol id="i-explain" viewBox="0 0 24 24"><path d="M9 17.5h6M10 21h4M9 17.5c0-2.5-3-3.7-3-7.5a6 6 0 0 1 12 0c0 3.8-3 5-3 7.5"/></symbol>
+  <symbol id="i-board" viewBox="0 0 24 24"><path d="M3.5 4.5h17v11.5h-17zM8.5 20.5l1.8-4.5M15.5 20.5L13.7 16M7.5 8.5h6M7.5 12h3.5"/></symbol>
   <symbol id="i-quiz" viewBox="0 0 24 24"><path d="M4 4h16v12h-9l-5 4v-4H4zM10 8.2a2.1 2.1 0 1 1 2.9 2c-.6.3-.9.7-.9 1.3M12 13.4v.1"/></symbol>
 </svg>
 
@@ -39,6 +41,7 @@
   <button id="new-chat" class="primary"><svg class="icon"><use href="#i-plus"/></svg>New chat</button>
   <div id="pages">
     <button data-page="hub"><svg class="icon"><use href="#i-home"/></svg>Home</button>
+    <button data-page="board"><svg class="icon"><use href="#i-board"/></svg>Board</button>
     <button data-page="grades"><svg class="icon"><use href="#i-grades"/></svg>Grades</button>
     <button data-page="notes"><svg class="icon"><use href="#i-notes"/></svg>Notes</button>
     <button data-page="memory"><svg class="icon"><use href="#i-memory"/></svg>Memory</button>
@@ -127,6 +130,34 @@
     </div>
   </section>
 
+  <!-- Tutor mode (tutor.py). The empty strip on the left is where the goose stands, beside the step he's explaining. -->
+  <section id="board" class="page" hidden>
+    <div id="board-scroll">
+      <div id="board-column">
+        <div class="bar" id="board-head">
+          <h1 id="board-title">Board</h1>
+          <label id="tutor-switch"><input type="checkbox" data-choice="tutor">Tutor mode</label>
+        </div>
+        <p id="board-empty" class="hint"></p>
+        <ol id="board-steps"></ol>
+      </div>
+    </div>
+    <div id="board-dock">
+      <div id="board-nav" class="bar">
+        <button id="board-back" type="button">Back</button>
+        <span id="board-count" class="hint"></span>
+        <span id="board-status" class="hint" role="status"></span>
+        <button id="board-stop" type="button" hidden>Stop</button>
+        <button id="board-lost" type="button">I'm lost</button>
+        <button id="board-next" type="button" class="primary">Next</button>
+      </div>
+      <form id="board-ask" class="ask-box">
+        <input id="board-input" aria-label="Ask Tao" autocomplete="off">
+        <button class="primary send" aria-label="Ask" title="Ask (Return)"><svg class="icon"><use href="#i-send"/></svg></button>
+      </form>
+    </div>
+  </section>
+
   <section id="grades" class="page" hidden>
     <div class="column">
       <div id="grade-list-view">
@@ -208,6 +239,16 @@
         <span class="hint">Tao asks Yes or No before it clicks, types, or opens and closes things. If you turn this off, it comes back on the next time Tao starts.</span></span>
       </label>
       <label class="setting">
+        <input type="checkbox" data-choice="tutor">
+        <span><strong>Tutor mode</strong>
+        <span class="hint">Tao teaches on his board, one step at a time, and stands beside the step he's explaining. Lessons are written by a stronger model, so each costs a few cents. Also in the goose's right-click menu.</span></span>
+      </label>
+      <label class="setting">
+        <input type="checkbox" data-choice="own_work">
+        <span><strong>Don't do my graded work for me</strong>
+        <span class="hint">In tutor mode, Tao teaches a homework problem on a similar one and has you do yours. Turn it off to have him work your own problems (for testing).</span></span>
+      </label>
+      <label class="setting">
         <input type="checkbox" data-choice="reminders">
         <span><strong>Remind me what's due</strong>
         <span class="hint">The goose comes over in the morning, 3 hours before and 1 hour before something is due, unless Canvas already has it.</span></span>
@@ -226,6 +267,8 @@
   </section>
 </main>
 <div id="toast" role="status" hidden></div>
+<script src="katex/katex.min.js"></script>
+<script src="katex/mhchem.min.js"></script>
 <script src="markdown.js"></script>
 <script src="app.js"></script>
 </body>

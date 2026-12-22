@@ -28,6 +28,7 @@ import point
 import settings
 import todo
 import tools
+import tutor
 import wrapped
 from canvas_tools import SITE
 from core.chats import picture_in
@@ -54,6 +55,8 @@ class AppWindow:
         self.pointing = False
         self.card = None                         # the last Wrapped card
         self.send_to_bed = lambda: None          # set by the goose (tao_window.py)
+        self.board_at = lambda rect: None        # the same: where the board's current step is on screen, or None
+        tutor.listeners.append(self.send_board)
         todo.listeners.append(self.send_home)
         news.listeners.append(self.send_home)
         tools.shows_notes = lambda: self.is_open() and session.surface == "window"
@@ -81,6 +84,11 @@ class AppWindow:
     def close(self) -> None:
         if self.is_open():
             self.process.terminate()
+
+    def send_board(self) -> None:
+        if self.is_open():
+            self.send({"type": "board", **tutor.view()})
+            self.send_state()                    # the tutor switch is a setting
 
     # ---------- Tao -> window ----------
     def send(self, message) -> None:
@@ -208,6 +216,7 @@ class AppWindow:
             except Exception as e:               # a bad message or missing file must not cut the window off
                 self.send({"type": "toast", "text": str(e) or type(e).__name__})
         process.wait()
+        self.board_at(None)                      # the window is closed, and the board with it
 
     def handle(self, message: dict) -> None:
         session, kind = self.session, message["type"]
@@ -218,6 +227,7 @@ class AppWindow:
             self.send({"type": "hello", "sheet": meta, "png": f"data:image/png;base64,{png}",
                        "memory_limit": memory.MAX_CHARS, "theme": settings.load()["theme"]})
             self.send_state()
+            self.send_board()
             waiting, self.first_messages = self.first_messages, []
             for waiting_message in waiting:
                 self.send(waiting_message)
@@ -225,7 +235,8 @@ class AppWindow:
             if message.get("new") and not session.busy and session.chat["messages"]:
                 session.switch_to(None)
             picture = self.picture if message.get("picture") else None
-            if session.ask(message["text"], "window", picture):
+            # Asked at the board: the goose answers in his bubble, beside the step, and writes anything long on the board.
+            if session.ask(message["text"], "bubble" if message.get("board") else "window", picture):
                 self.picture = None if picture else self.picture
             else:
                 self.send({"type": "unsent", "text": message["text"]})
@@ -244,6 +255,15 @@ class AppWindow:
             self.check_canvas()
         elif kind == "bedtime":
             self.send_to_bed()
+        elif kind == "board_at":
+            self.board_at(message.get("rect"))
+        elif kind == "board_go":
+            tutor.go(1 if message["by"] > 0 else -1)
+        elif kind == "board_goto":
+            tutor.go_to(int(message["at"]))
+        elif kind == "board_lost":
+            if not session.ask(tutor.lost_words(), "bubble"):
+                self.send({"type": "toast", "text": "Tao is still busy with the last request."})
         elif kind == "todo_add":
             todo.add(message["title"], message.get("due", ""))
         elif kind == "todo_change":
@@ -306,7 +326,10 @@ class AppWindow:
             settings.save("theme", message["theme"])
             self.send_state()
         elif kind == "set_choice":
-            settings.save(message["name"], message["value"])
+            if message["name"] == "tutor":
+                tutor.set_on(message["value"] == "on")       # tells the goose too
+            else:
+                settings.save(message["name"], message["value"])
             self.send_state()
         elif kind == "open_link":
             if message["url"].startswith(("https://", "http://")):

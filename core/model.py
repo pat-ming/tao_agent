@@ -3,6 +3,7 @@ from datetime import date
 
 import anthropic
 
+import tutor
 from memory import memory_prompt
 from skill_loader import skills_index
 
@@ -77,6 +78,7 @@ class TaoModel:
         self.model = model
         self.effort = effort                  # low | medium | high | xhigh | max
         self.surface = "bubble"               # or "window": where the user will read the reply
+        self.tutoring = False                 # tutor mode: this request is answered by tutor.MODEL
         self.custom_system = system
         self.context = self.fresh_context()
 
@@ -100,15 +102,18 @@ class TaoModel:
         Added, never edited: the conversation before it has to stay exactly as it was."""
         if self.custom_system:
             return None
-        shown = [m["content"] for m in history if m["role"] == "system" and m["content"] in REPLY_STYLE.values()]
+        notes = [m["content"] for m in history if m["role"] == "system"]
+        shown = [style for note in notes for style in REPLY_STYLE.values() if note.startswith(style)]
         wanted = REPLY_STYLE[self.surface]
-        return None if shown and shown[-1] == wanted else {"role": "system", "content": wanted}
+        # Tutor mode works the same way (tutor.py): its rules are added when it's switched on or off.
+        parts = [part for part in (None if shown and shown[-1] == wanted else wanted, tutor.note_for(history)) if part]
+        return {"role": "system", "content": "\n\n".join(parts)} if parts else None
 
     def ask(self, messages: list[dict], tools: list[dict], on_text=None) -> dict:
         """One step. on_text(reply so far) is called as words arrive, so they can be shown before the step ends."""
         try:
             with self.client.beta.messages.stream(
-                model=self.model,
+                model=tutor.MODEL if self.tutoring else self.model,
                 max_tokens=16000,
                 system=self.system,
                 tools=tools,

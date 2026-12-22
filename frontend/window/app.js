@@ -51,6 +51,7 @@ function receive(message) {
       if (m.ok) { memoryBase = m.text; memoryChanged(); toast("Saved. New chats will use this."); }
       else { memoryBase = m.text; memoryChanged(); toast("Tao learned something new while you were editing. Save again to replace it with your version."); }
     },
+    board(m) { board = m; drawBoard(); },
     toast(m) { toast(m.text); },
   };
   handlers[message.type]?.(message);
@@ -120,6 +121,7 @@ function draw() {
   $("stop").hidden = !busy;
   $("stop").disabled = stopping;
   $("send").hidden = busy;
+  drawBoardStatus();
   $("ask-first").checked = state.ask_first;
   for (const box of document.querySelectorAll("[data-choice]")) box.checked = state.settings[box.dataset.choice] === "on";
   drawRecentChats();
@@ -226,6 +228,8 @@ function show(name) {
   if (name === "skills") { closeSkill(); send({ type: "list_skills" }); }
   if (name === "chat") $("input").focus();
   if (name === "hub") send({ type: "home" });
+  if (name === "board") { drawBoard(true); $("board-input").focus(); }
+  reportBoard();
   if (name === "grades") {
     closeCourse();
     if (!$("grade-list").children.length) $("grade-list").append(el("p", { className: "hint", textContent: "Reading Canvas…" }));
@@ -756,6 +760,118 @@ function memoryChanged() {
 }
 $("memory-text").oninput = memoryChanged;
 $("memory-save").onclick = () => send({ type: "save_memory", text: $("memory-text").value, base: memoryBase });
+
+// ---------- the board (tutor mode) ----------
+let board = { on: false, title: "", at: 0, steps: [] };    // the lesson, from Tao (tutor.py)
+let boardDrawn = { steps: "", at: -1 };
+
+// Markdown with LaTeX: $...$ in a line, $$...$$ on a line of its own. The formulas are taken out first, so
+// Markdown can't read their _ and * as its own, and put back as KaTeX once the rest is drawn.
+function mathMarkdown(source) {
+  const formulas = [];
+  const held = source.replace(/\\\$/g, "\uE002").replace(/\$\$([\s\S]+?)\$\$|\$([^$\n]+?)\$/g, (_, block, inline) => {
+    formulas.push({ tex: block ?? inline, block: block !== undefined });
+    const mark = `\uE000${formulas.length - 1}\uE001`;
+    return block !== undefined ? `\n\n${mark}\n\n` : mark;
+  });
+  const out = markdown(held);
+  const walker = document.createTreeWalker(out, NodeFilter.SHOW_TEXT);
+  const texts = [];
+  while (walker.nextNode()) texts.push(walker.currentNode);
+  for (const text of texts) {
+    const parts = text.data.replace(/\uE002/g, "$").split(/\uE000(\d+)\uE001/);
+    if (parts.length === 1) { text.data = parts[0]; continue; }
+    text.replaceWith(...parts.map((part, i) => {
+      if (i % 2 === 0) return part;
+      const { tex, block } = formulas[+part];
+      const span = el("span");
+      try {
+        // trust false: a formula can't make links or load anything. KaTeX escapes what it's given.
+        katex.render(tex, span, { displayMode: block, throwOnError: true, trust: false, strict: "ignore", maxExpand: 300, maxSize: 30 });
+      } catch {
+        span.className = "bad-math";
+        span.textContent = tex;
+      }
+      return span;
+    }));
+  }
+  return out;
+}
+
+function drawBoard(jump) {
+  const { steps, at } = board;
+  const has = steps.length > 0;
+  $("board-title").textContent = has ? board.title : "Board";
+  $("board-empty").hidden = has;
+  $("board-empty").textContent = board.on
+    ? "Ask Tao to teach you something: a topic from a course, a kind of problem, or a step you got stuck on. He writes it here one step at a time."
+    : "Turn on tutor mode and Tao teaches here, one step at a time, standing beside the step he's explaining.";
+  const key = JSON.stringify([board.title, steps]);
+  if (key !== boardDrawn.steps) {
+    $("board-steps").replaceChildren(...steps.map((step, i) => {
+      const item = el("li", { className: `step${step.ask ? " ask" : ""}` });
+      if (step.ask) item.append(el("span", { className: "turn", textContent: "Your turn" }));
+      item.append(el("div", { className: "prose" }, mathMarkdown(step.write)));
+      item.onclick = () => { if (i !== board.at && !getSelection().toString()) send({ type: "board_goto", at: i }); };
+      return item;
+    }));
+  }
+  [...$("board-steps").children].forEach((item, i) => {
+    item.hidden = i > at;                                  // what's ahead stays off the board until they get there
+    item.classList.toggle("current", i === at);
+    if (i === at) item.setAttribute("aria-current", "step"); else item.removeAttribute("aria-current");
+  });
+  if (has && (jump || key !== boardDrawn.steps || at !== boardDrawn.at)) {
+    $("board-steps").children[at].scrollIntoView({ block: "center", behavior: jump || key !== boardDrawn.steps ? "auto" : "smooth" });
+  }
+  boardDrawn = { steps: key, at };
+  $("board-nav").hidden = !has;
+  $("board-ask").hidden = !board.on;
+  $("board-count").textContent = has ? `${at + 1} of ${steps.length}` : "";
+  $("board-back").disabled = at === 0;
+  $("board-next").disabled = at >= steps.length - 1;
+  $("board-input").placeholder = !has ? "What should Tao teach you?" : steps[at].ask ? "Your answer" : "Ask about this step";
+  drawBoardStatus();
+  reportBoard();
+}
+function drawBoardStatus() {
+  if (!state) return;
+  $("board-status").textContent = state.busy ? `${state.activity || "Working"}…` : "";
+  $("board-stop").hidden = !state.busy;
+  $("board-stop").disabled = state.stopping;
+  $("board-lost").disabled = state.busy || !board.on;
+}
+
+// Where the current step is, so the goose can go and stand beside it. Sent over and over (a few times a second,
+// while the board is showing): this page can't tell when its window is moved, so frontend/window_process.py
+// adds where the window is and passes it on only when the place changes.
+function reportBoard() {
+  const step = page === "board" && !document.hidden && $("board-steps").children[board.at];
+  const view = $("board-scroll").getBoundingClientRect();
+  const box = step && step.getBoundingClientRect();
+  const showing = box && box.top >= view.top - 4 && box.top <= view.bottom - 48;
+  send({ type: "board_at", rect: showing ? [box.left, box.top, box.width, box.height].map(Math.round) : null });
+}
+setInterval(() => { if (page === "board") reportBoard(); }, 250);
+$("board-scroll").addEventListener("scroll", reportBoard, { passive: true });
+
+$("board-next").onclick = () => send({ type: "board_go", by: 1 });
+$("board-back").onclick = () => send({ type: "board_go", by: -1 });
+$("board-lost").onclick = () => send({ type: "board_lost" });
+$("board-stop").onclick = () => send({ type: "stop" });
+$("board-ask").onsubmit = event => {
+  event.preventDefault();
+  const text = $("board-input").value.trim();
+  if (!text || !state || state.busy) return;
+  send({ type: "ask", text, board: true });
+  $("board-input").value = "";
+};
+$("board-input").onkeydown = event => { if (event.key === "Enter" && (event.isComposing || event.keyCode === 229)) event.preventDefault(); };
+document.addEventListener("keydown", event => {             // arrow keys turn the steps, unless you're typing
+  if (page !== "board" || event.target.closest?.("input, textarea") || event.metaKey || event.altKey) return;
+  if (event.key === "ArrowRight" || event.key === "ArrowDown") { event.preventDefault(); $("board-next").click(); }
+  if (event.key === "ArrowLeft" || event.key === "ArrowUp") { event.preventDefault(); $("board-back").click(); }
+});
 
 // ---------- everything else ----------
 $("new-chat").onclick = () => { show("chat"); if (state?.chat.items.length) send({ type: "open_chat", id: null }); };

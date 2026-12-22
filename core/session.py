@@ -16,6 +16,8 @@ quick and must not draw directly. Kinds: the ones core.loop emits (thinking, run
 import threading
 import time
 
+import tutor
+
 from core.chats import (delete_chat, display_items, list_chats, load_chat, new_chat, save_chat, summary)
 from core.loop import run_agent
 from memory import remember_in_background
@@ -61,6 +63,8 @@ class Session:
                 self.chat.setdefault("context", self.model.fresh_context())
                 self.model.context = self.chat["context"]
             self.model.surface = surface
+            self.model.tutoring = tutor.is_on()
+            tutor.used_by(self.chat["id"])
         print(f"\nyou> {text}")
         self.tell("started")
         threading.Thread(target=self.work, args=(text, picture), daemon=True).start()

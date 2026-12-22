@@ -8,7 +8,9 @@ PATH = DATA_DIR / "settings.json"
 CHOICES = {"theme": ("night", "day"),        # the first of each is the default
            "reminders": ("on", "off"),       # the goose tells you what's due soon
            "alerts": ("on", "off"),          # and what changed on Canvas
-           "sleep": ("on", "off")}           # the goose goes to bed at 10pm
+           "sleep": ("on", "off"),           # the goose goes to bed at 10pm
+           "tutor": ("off", "on"),           # tutor mode: Tao teaches on his board (tutor.py)
+           "own_work": ("on", "off")}        # in tutor mode, Tao won't work your graded problems for you
 
 
 def load() -> dict:

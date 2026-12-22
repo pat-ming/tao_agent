@@ -39,6 +39,21 @@ def paint_title_bar(window, theme: str) -> None:
     AppKit.NSOperationQueue.mainQueue().addOperationWithBlock_(paint)
 
 
+def on_screen(window, rect, hidden_is_fine: bool = False):
+    """Where a rectangle of the page is on the screen: [left, top, width, height] in points from the top left of
+    the main display, which is how Tk places the goose. None if the window can't be seen.
+    The page fills the window below its title bar, so this is plain arithmetic on the window's frame."""
+    native = window.native
+    if rect is None or native is None:
+        return None
+    seen = native.isVisible() and not native.isMiniaturized() and native.occlusionState() & AppKit.NSWindowOcclusionStateVisible
+    if not seen and not hidden_is_fine:
+        return None
+    page = native.contentRectForFrameRect_(native.frame())
+    top = AppKit.NSScreen.screens()[0].frame().size.height - (page.origin.y + page.size.height)
+    return [round(page.origin.x + rect[0]), round(top + rect[1]), rect[2], rect[3]]
+
+
 class Api:
     """What the page can call."""
 
@@ -46,11 +61,17 @@ class Api:
         self._pipe = pipe                        # underscore: pywebview exposes everything else to the page
         self._lock = threading.Lock()
         self._window = None
+        self._board_at = None
 
     def send(self, text: str) -> None:
         message = json.loads(text)
         if message.get("type") == "set_theme" and message.get("theme") in TITLE_BAR:
             paint_title_bar(self._window, message["theme"])
+        if message.get("type") == "board_at":    # many times a second: passed on only when the place changes
+            message["rect"] = on_screen(self._window, message.get("rect"))
+            if message["rect"] == self._board_at:
+                return
+            self._board_at = message["rect"]
         with self._lock:
             self._pipe.write(json.dumps(message) + "\n")               # one line, and valid JSON
             self._pipe.flush()
