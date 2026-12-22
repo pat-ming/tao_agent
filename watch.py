@@ -2,7 +2,7 @@
 # What makes the goose come over: something is due soon, or something changed on Canvas.
 #
 # A thread looks once a minute. About once an hour it checks Canvas (todo.refresh, no AI), only while you're at the
-# Mac and Chrome is open, and it waits for a pause in your typing, because opening a tab can make Chrome flash.
+# Mac and Chrome has a window open, and it waits for a pause in your typing, because opening a tab can make Chrome flash.
 import json
 import threading
 from datetime import datetime, timedelta
@@ -12,7 +12,7 @@ import settings
 import todo
 from focus import idle_seconds
 from paths import DATA_DIR, write_private
-from tools import is_running
+from tools import chrome_is_open
 
 PATH = DATA_DIR / "reminders.json"          # {"told": {key: when}, "snoozed": {task id: until}, "login": day}
 LOOK_EVERY = 60                             # seconds
@@ -171,7 +171,7 @@ class Watcher:
 
     def time_to_check(self, now: datetime) -> bool:
         last = self.last_check()
-        if (last and now - last < CHECK_EVERY) or not is_running("Google Chrome"):
+        if (last and now - last < CHECK_EVERY) or not chrome_is_open():
             self.waiting_since = None
             return False
         self.waiting_since = self.waiting_since or now
@@ -197,7 +197,7 @@ class Watcher:
         # Look again before claiming Canvas doesn't have it: it may have been handed in ten minutes ago.
         if any(task["source"] == "canvas" for _, task, _ in found):
             checked = todo.load()["checked"]
-            if (not checked or now - datetime.fromisoformat(checked) > FRESH) and is_running("Google Chrome"):
+            if (not checked or now - datetime.fromisoformat(checked) > FRESH) and chrome_is_open():
                 todo.refresh()
                 found = due_now(todo.view()["items"], load(), now)
                 if not found:

@@ -31,7 +31,7 @@ from study.extract import extract, swap_in_corrections
 from study.library import Library
 from study.terms import classify, current_courses
 from study.understand import OverBudget, update
-from tools import is_running
+from tools import chrome_is_open
 
 START_AFTER = 60                   # seconds after Tao starts before the first look
 LOOK_EVERY = 5 * 60                # seconds between looks at whether a check is due
@@ -205,8 +205,8 @@ def run(today: date | None = None, log=print) -> bool:
             log("No courses are being kept up to date. Add one with --follow.")
             return False
         archive_finished(today, log)
-        if not is_running("Google Chrome"):
-            log("Chrome isn't open, so this waits until it is.")     # not counted as a try, and Tao won't open it
+        if not chrome_is_open():
+            log("Chrome has no window open, so this waits until it is.")     # not counted as a try, and Tao won't open it
             return False
         tries = state["tries"] + 1 if state["tried"].startswith(day) else 1
         state = save_state(tried=datetime.now().isoformat(timespec="seconds"), tries=tries)

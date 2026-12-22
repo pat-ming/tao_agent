@@ -79,6 +79,19 @@ def is_running(app: str) -> bool:
         raise RuntimeError(f"Failed to check if {app} is running: {describe_failure(stderr, returncode)}")
     return stdout == "true"
 
+CHROME_OPEN_SCRIPT = """
+on run
+    if application "Google Chrome" is not running then return "false"
+    tell application "Google Chrome" to return ((count of windows) > 0) as text
+end run
+"""
+def chrome_is_open() -> bool:
+    """Running with a window. With none, a new tab means a new window, which lands in front of the user."""
+    returncode, stdout, stderr = run_applescript(CHROME_OPEN_SCRIPT, [])
+    if returncode != 0:
+        raise RuntimeError(f"Failed to check if Chrome is open: {describe_failure(stderr, returncode)}")
+    return stdout.strip() == "true"
+
 LIST_WINDOWS_SCRIPT = """
 on run
     tell application "Google Chrome" to get id of every window

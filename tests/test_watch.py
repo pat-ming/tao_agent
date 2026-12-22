@@ -18,7 +18,7 @@ todo.PATH, news.PATH, watch.PATH, settings.PATH = (TMP / f"{n}.json" for n in ("
 canvas, graded = [], []
 idle, chrome = [30.0], [True]
 watch.idle_seconds = lambda: idle[0]
-watch.is_running = lambda app: chrome[0]
+watch.chrome_is_open = lambda: chrome[0]
 calls = []
 
 

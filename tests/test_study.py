@@ -305,7 +305,7 @@ budgets = []
 daily.build = fake_build
 daily.update = lambda lib, budget, log: budgets.append(budget) or 2
 daily.extract = lambda lib, log: None             # the pretend files aren't real PDFs
-daily.is_running = lambda app: True
+daily.chrome_is_open = lambda: True
 quiet = lambda text: None
 fall_day = date(2026, 12, 19)
 
@@ -345,10 +345,10 @@ posts[FALL], posts[SPRING] = RuntimeError("no internet"), [("file:1", "slides", 
 daily.save_state(follow=[FALL, SPRING], news=[], tried="", tries=0)
 assert not daily.run(fall_day, quiet)
 assert daily.load_state()["news"] == ["I've read Systems: 1 file, 2 topics."], daily.load_state()
-daily.is_running = lambda app: False
+daily.chrome_is_open = lambda: False
 tries = daily.load_state()["tries"]
 assert not daily.run(fall_day, quiet) and daily.load_state()["tries"] == tries
-daily.is_running = lambda app: True
+daily.chrome_is_open = lambda: True
 
 # After the term: archived, skipped, left out of searches unless named, and nothing deleted.
 daily.archive_finished(date(2026, 12, 23), quiet)
