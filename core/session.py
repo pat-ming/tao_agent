@@ -57,6 +57,9 @@ class Session:
             self.notice, self.activity, self.live_results = "", "Thinking", []
             if not self.chat["messages"]:
                 self.chat["title"] = " ".join(text.split())[:80]
+            if hasattr(self.model, "fresh_context"):            # FakeModel has no system prompt
+                self.chat.setdefault("context", self.model.fresh_context())
+                self.model.context = self.chat["context"]
             self.model.surface = surface
         print(f"\nyou> {text}")
         self.tell("started")
@@ -91,7 +94,6 @@ class Session:
                 return False
             self.chat = load_chat(chat_id) if chat_id else new_chat()
             self.notice = ""
-            self.refresh_model()
         self.tell("changed")
         return True
 
@@ -105,13 +107,8 @@ class Session:
             self.saved.pop(chat_id, None)
             if current:
                 self.chat, self.notice = new_chat(), ""
-                self.refresh_model()
         self.tell("changed")
         return True
-
-    def refresh_model(self) -> None:
-        if hasattr(self.model, "refresh"):       # FakeModel has no system prompt
-            self.model.refresh()
 
     def snapshot(self) -> dict:
         """Everything the window needs to draw itself."""

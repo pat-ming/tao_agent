@@ -33,6 +33,9 @@ def run_agent(user_text: str, history: list[dict], model, ui=None, picture: dict
     ui = ui or ConsoleUI()
     emit = ui.emit
     history.append({"role": "user", "content": [picture, {"type": "text", "text": user_text}] if picture else user_text})
+    note = model.turn_note(history) if hasattr(model, "turn_note") else None
+    if note:
+        history.append(note)
     # Where the time goes: model = waiting on Claude, tools = running tools (incl. page loads).
     # Waiting for you to click Yes/No isn't counted in either.
     timing = {"start": time.monotonic(), "model": 0.0, "tools": 0.0, "steps": 0, "used": {}}

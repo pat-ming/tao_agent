@@ -86,6 +86,8 @@ def display_items(chat: dict, live_results: list[str], busy: bool) -> list[dict]
 
     items = []
     for number, message in enumerate(messages):
+        if message["role"] == "system":                 # how to write replies (core/model.py): not part of the chat
+            continue
         if isinstance(message["content"], str):
             items.append({"kind": "user", "text": message["content"]})
             continue

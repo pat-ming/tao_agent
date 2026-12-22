@@ -48,17 +48,13 @@ APPROVALS = """
 
 # How to write, depending on where the request came from (see TaoModel.surface).
 REPLY_STYLE = {
-    "bubble": """
-
-How your replies are shown:
+    "bubble": """How your replies are shown:
 - You appear as a small animated goose on the user's desktop, and your words show up in a little
   speech bubble above you for a few seconds. Anything past about 280 characters gets cut off.
 - So when you're finished, reply with one or two short, friendly sentences about what you did.
   If the answer is a list (open apps, tabs), summarize it or name the few that matter instead of listing everything.
 - Write plain text only. The bubble can't show Markdown, so no headings, bullets, bold, or code blocks.""" + APPROVALS,
-    "window": """
-
-How your replies are shown:
+    "window": """How your replies are shown:
 - The user is typing in the Tao window, a normal chat, so a reply can be as long as it needs to be.
   Keep simple answers to a sentence or two. When they're studying, explain properly, with an example.
 - A picture is part of their screen that they selected. Answer from it directly. If it's a problem from their
@@ -82,18 +78,31 @@ class TaoModel:
         self.effort = effort                  # low | medium | high | xhigh | max
         self.surface = "bubble"               # or "window": where the user will read the reply
         self.custom_system = system
-        self.refresh()
+        self.context = self.fresh_context()
+
+    @staticmethod
+    def fresh_context() -> str:
+        """What Tao knows when a chat starts: the skills list, what it remembers about the user, and today's date.
+        Each chat keeps its own (core/session.py): if the system prompt changed partway through a chat, the API
+        would reject Tao's earlier thinking, and the cached prompt would be lost too."""
+        return skills_index() + memory_prompt() + f"\n\nToday is {date.today():%A, %B %-d, %Y}."
 
     def refresh(self) -> None:
-        """Rebuild what Tao knows at the start of a chat: the skills list, what it remembers about the
-        user, and today's date (for "due this week"). Not on every message: the prompt has to stay
-        the same within a chat to be cached, and the chat itself already has what was just said."""
-        self.context = (skills_index() + memory_prompt()
-                        + f"\n\nToday is {date.today():%A, %B %-d, %Y}.")
+        self.context = self.fresh_context()
 
     @property
     def system(self) -> str:
-        return self.custom_system or TAO_SYSTEM_PROMPT + REPLY_STYLE[self.surface] + self.context
+        return self.custom_system or TAO_SYSTEM_PROMPT + self.context
+
+    def turn_note(self, history: list[dict]) -> dict | None:
+        """How to write replies, added to the chat as a system message after the user's message, when the
+        request comes from somewhere other than the last one in this chat (the goose's bubble or the window).
+        Added, never edited: the conversation before it has to stay exactly as it was."""
+        if self.custom_system:
+            return None
+        shown = [m["content"] for m in history if m["role"] == "system" and m["content"] in REPLY_STYLE.values()]
+        wanted = REPLY_STYLE[self.surface]
+        return None if shown and shown[-1] == wanted else {"role": "system", "content": wanted}
 
     def ask(self, messages: list[dict], tools: list[dict], on_text=None) -> dict:
         """One step. on_text(reply so far) is called as words arrive, so they can be shown before the step ends."""
@@ -105,9 +114,11 @@ class TaoModel:
                 tools=tools,
                 messages=messages,
                 output_config={"effort": self.effort},
+                # Chats saved before each one kept its own prompt can't use their old thinking: drop it, don't fail.
+                thinking={"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}},
                 cache_control={"type": "ephemeral"},   # cache tools + system + history between steps
                 # If a safety classifier declines, let the API retry on a recommended fallback model.
-                betas=["server-side-fallback-2026-07-01"],
+                betas=["server-side-fallback-2026-07-01", "thinking-binding-controls-2026-08-01"],
                 fallbacks="default",
             ) as stream:
                 written = ""

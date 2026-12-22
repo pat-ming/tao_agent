@@ -260,6 +260,37 @@ def test_pointing():
         todo.listeners.clear(); news.listeners.clear()
 
 
+def test_prompt_stays_the_same_within_a_chat():
+    """The API rejects Tao's earlier thinking if the system prompt changes partway through a chat, so where you
+    asked from (bubble or window) is a message added to the chat, and each chat keeps the context it started with."""
+    from types import SimpleNamespace
+    from core.model import REPLY_STYLE, TaoModel
+    from core.chats import display_items
+    model = SimpleNamespace(custom_system=None, surface="window")
+    history = [{"role": "user", "content": "hi"}]
+    note = TaoModel.turn_note(model, history)
+    assert note == {"role": "system", "content": REPLY_STYLE["window"]}
+    history += [note, {"role": "assistant", "content": [{"type": "text", "text": "Hello"}]}, {"role": "user", "content": "more"}]
+    assert TaoModel.turn_note(model, history) is None, "said once until it changes"
+    model.surface = "bubble"
+    assert TaoModel.turn_note(model, history)["content"] == REPLY_STYLE["bubble"]
+    chat = {"id": "x", "messages": history, "labels": {}}
+    assert [i["kind"] for i in display_items(chat, [], False)] == ["user", "tao", "user"]
+    assert "How your replies" not in memory.transcript(history)
+
+    class Remembers(FakeModel):
+        context = ""
+        def fresh_context(self):
+            return f"made at {time.monotonic()}"
+    session = Session(Remembers([say("a"), say("b")]))
+    session.ask("one", "window")
+    wait(lambda: not session.busy)
+    first = session.model.context
+    session.ask("two", "bubble")
+    wait(lambda: not session.busy)
+    assert session.model.context == first == session.chat["context"]
+
+
 def test_theme_is_remembered():
     assert settings.load() == {"theme": "night", "reminders": "on", "alerts": "on"}, "night until you choose"
     settings.save("theme", "day")

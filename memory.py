@@ -86,6 +86,8 @@ def transcript(messages: list[dict]) -> str:
     Tool results (web pages, file lists, ...) and Tao's private thinking are left out on purpose."""
     lines = []
     for message in messages:
+        if message["role"] == "system":
+            continue
         content = message["content"]
         if isinstance(content, str):                     # a plain user message
             lines.append(f"User: {content}")
