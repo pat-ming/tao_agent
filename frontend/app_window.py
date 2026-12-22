@@ -185,10 +185,10 @@ class AppWindow:
 
     def check_canvas(self) -> None:
         """Home is on screen: check Canvas if the list is getting old, or if you've just been to log in.
-        Not if Chrome is closed: starting it unasked would be rude. The refresh button does start it."""
+        Not if Chrome has no window: opening one unasked would be rude. The refresh button does start it."""
         logging_in = self.logging_in and datetime.now() - self.logging_in < timedelta(minutes=10)
         retry = logging_in and todo.status["problem"] == "login"
-        if (retry or todo.is_stale()) and tools.is_running("Google Chrome"):
+        if (retry or todo.is_stale()) and tools.chrome_is_open():
             todo.refresh_in_background()
 
     def write(self, process, outbox) -> None:
