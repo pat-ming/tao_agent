@@ -16,6 +16,7 @@ from datetime import date, datetime, timedelta
 
 import news
 from browser import page_data
+import canvas_tools
 from canvas_tools import SITE, canvas_api, say_time, when
 from paths import DATA_DIR, write_private
 
@@ -336,6 +337,7 @@ def refresh() -> None:
         status.update(busy=True, tried=datetime.now())
     tell()
     problem = ""
+    had_tab = canvas_tools.tab_is_open()
     try:
         start = date.today() - timedelta(days=LOOK_BACK)
         found, covered, announcements = fetch(start, date.today() + timedelta(days=LOOK_AHEAD))
@@ -358,6 +360,11 @@ def refresh() -> None:
     except Exception as e:
         problem = str(e) or type(e).__name__
     finally:
+        if not had_tab:                     # this check opened the tab, so it closes it: nobody asked for one
+            try:
+                canvas_tools.close_tab()
+            except Exception:
+                pass
         status.update(busy=False, problem=problem)
         tell()
 

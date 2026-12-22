@@ -147,6 +147,36 @@ def test_tao_can_use_it():
     assert todo.todo_add("Overdue", (date.today() - timedelta(days=5)).isoformat()).startswith("Added")
 
 
+def test_a_check_closes_the_tab_it_opened():
+    """Nobody asked for the hourly check, so its tab shouldn't stay in Chrome. A tab Tao already had stays."""
+    import canvas_tools
+    closed = []
+    real_close, real_api = canvas_tools.close_tabs, todo.canvas_api
+    canvas_tools.close_tabs = closed.extend
+
+    def opens_a_tab(path, params=None):
+        canvas_tools._tab["id"] = canvas_tools._tab["id"] or "77"
+        return pretend_canvas(path, params)
+
+    def logged_out(path, params=None):
+        canvas_tools._tab["id"] = "78"
+        raise PermissionError("log in")
+    try:
+        todo.canvas_api = opens_a_tab
+        todo.refresh()
+        assert closed == ["77"] and not canvas_tools.tab_is_open(), closed
+        todo.canvas_api = logged_out
+        todo.refresh()
+        assert closed == ["77", "78"] and todo.status["problem"] == "login", closed
+        canvas_tools._tab["id"] = "5"                   # open from a request a moment ago
+        todo.canvas_api = opens_a_tab
+        todo.refresh()
+        assert closed == ["77", "78"] and canvas_tools.tab_is_open(), closed
+    finally:
+        canvas_tools._tab["id"] = None
+        canvas_tools.close_tabs, todo.canvas_api = real_close, real_api
+
+
 for name, test in list(globals().items()):
     if name.startswith("test_"):
         test()

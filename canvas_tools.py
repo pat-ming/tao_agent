@@ -17,7 +17,7 @@ from browser import all_tab_ids, download, open_tab, page_data, run_js
 from tools import close_tabs
 
 SITE = "https://wustl.instructure.com"      # the user's Canvas (see skills/canvas.md)
-KEEP_TAB = 10 * 60                          # seconds an unused tab stays open
+KEEP_TAB = 3 * 60                           # seconds an unused tab stays open after Tao used it for a request
 MAX_JSON = 5 * 1024 * 1024
 MISSING_DAYS = 21                           # older missing work is counted, not listed
 LOGIN_NEEDED = ("Canvas says you're not logged in. Read the canvas skill and log in the way it describes, "
@@ -42,9 +42,22 @@ def _close_on_quit() -> None:
 
 def _close_unused() -> None:
     with _lock:
+        if _tab["timer"]:
+            _tab["timer"].cancel()
         if _tab["id"]:
             close_tabs([_tab["id"]])
         _tab["id"] = _tab["timer"] = None
+
+
+def tab_is_open() -> bool:
+    return bool(_tab["id"])
+
+
+def close_tab() -> None:
+    """Close the kept tab now, once whoever is reading through it has finished.
+    For checks nobody asked for: a tab that shows up by itself shouldn't sit in Chrome for minutes."""
+    with _one_at_a_time:
+        _close_unused()
 
 
 def canvas_tab() -> str:
