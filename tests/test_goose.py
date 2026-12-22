@@ -223,7 +223,7 @@ def test_dragging_doesnt_wake_him_clicking_does():
     assert goose.bed is None
     goose.rest(BED_AFTER)
     goose.maybe_bed()
-    assert goose.bed == "leaving", "back to bed after five minutes alone"
+    assert goose.bed == "leaving", "back to bed after 30 seconds alone"
 
 
 def test_a_request_or_news_wakes_him_wherever_he_is():

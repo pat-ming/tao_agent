@@ -14,7 +14,7 @@ Tao's states (animation names come from the sprite sheet):
   working   -> fly_down    (running a tool)
   talking   -> quack_down  (for a moment whenever Tao says something)
 
-Bedtime (self.bed), from 10pm to 6am once you've left him alone for five minutes, or from 8pm if you send him (Home):
+Bedtime (self.bed), from 10pm to 6am once you've left him alone for 30 seconds, or from 8pm if you send him (Home):
   leaving   -> walk_left/right   off the nearer side of the screen
   away      -> (off screen)      fetching his things
   returning -> carry_left/right  back with a blanket in his beak and a pillow under his wing
@@ -67,7 +67,7 @@ COME_WITHIN = 500                       # px from the mouse that count as alread
 COME_BESIDE = 280                       # how far from the mouse Tao lands when he comes to tell you something
 BED_FROM, BED_UNTIL = 22, 6             # he sleeps from 10pm to 6am, by this Mac's clock
 BED_ALLOWED_FROM = 20                   # from 8pm you can send him to bed early, from Home
-BED_AFTER = 5 * 60                      # seconds without being used before he goes (back) to bed
+BED_AFTER = 30                          # seconds without being used before he goes (back) to bed
 BED_CHECK_EVERY = 5                     # seconds
 BED_STEP = 8                            # px per frame: he walks to bed faster than he strolls
 BED_AWAY = 1.5                          # seconds off screen, fetching the blanket and pillow
@@ -551,7 +551,7 @@ class TaoWindow:
             self.bed, self.direction = "returning", -self.bed_side
 
     def wake(self) -> None:
-        """You want him, or he has something to tell you. Counts as being used, so bedtime waits five minutes."""
+        """You want him, or he has something to tell you. Counts as being used, so bedtime waits another 30 seconds."""
         self.last_used = time.monotonic()
         if self.bed is None:
             return
