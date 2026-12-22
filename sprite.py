@@ -45,6 +45,10 @@ PAL = {
     "pillow":  (206, 226, 250, 255),   # pale blue, so it doesn't vanish against his belly
     "pillow_sh": (160, 186, 226, 255),
     "zzz":     (236, 240, 250, 255),
+    "ruler":   (236, 200, 124, 255),   # tutor mode: a wooden pointer with a red tip
+    "ruler_sh": (180, 138, 78, 255),
+    "frame":   (30, 26, 40, 255),      # and round glasses
+    "lens":    (198, 228, 250, 255),
     "shadow":  (0, 0, 0, 60),
 }
 P = PAL
@@ -115,6 +119,26 @@ def outline(g):
 
 
 # ---------- shared parts ----------
+def ruler(g, x0, y0, x1, y1):
+    """The pointer, two pixels thick, from the end he holds to its red tip."""
+    n = int(max(abs(x1 - x0), abs(y1 - y0))) or 1
+    for i in range(n + 1):
+        x, y = round(x0 + (x1 - x0) * i / n), round(y0 + (y1 - y0) * i / n)
+        tip = i > n - 4
+        put(g, x, y, P["blanket"] if tip else P["ruler"]); put(g, x, y + 1, P["blanket_sh"] if tip else P["ruler_sh"])
+
+def lens(g, x0, y0, x1, y1, eye):
+    """One round lens: a frame with its corners off, pale glass, and the eye still showing through."""
+    for y in range(y0, y1 + 1):
+        for x in range(x0, x1 + 1):
+            edge_x, edge_y = x in (x0, x1), y in (y0, y1)
+            if edge_x and edge_y:
+                continue
+            if edge_x or edge_y:
+                put(g, x, y, P["frame"])
+            elif g[y][x] not in eye:
+                put(g, x, y, P["lens"])
+
 def top_hat(g, cx, y, back=False):
     """y = top row of the crown."""
     rect(g, cx - 4, y, cx + 4, y + 6, P["hat"])
@@ -160,8 +184,10 @@ SIDE_WING = {
     "down": [(16, 41), (31, 41), (28, 50), (22, 59), (17, 59), (15, 51)],
 }
 
-def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=None, flying=False, carry=False):
-    """dy moves the whole bird, hy moves just the head, step = walk phase 0-3."""
+def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=None, flying=False, carry=False,
+         tutor=None, tap=0):
+    """dy moves the whole bird, hy moves just the head, step = walk phase 0-3.
+    tutor: "tuck" = glasses on and the pointer under his wing, "point" = holding it out ahead; tap moves its tip."""
     g, fx = new(), []
     b = dy
     # legs
@@ -195,6 +221,8 @@ def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=N
         for x in range(37, 41):
             if g[y + b][x] == P["body"] and g[y + b][x - 1] is None:
                 g[y + b][x] = P["body_sh"]
+    if tutor == "tuck":                                  # under the wing, sticking out at both ends
+        ruler(g, 3, 49 + b, 45, 39 + b)
     # wing
     if wing == "fold":
         ellipse(g, 22, 42 + b, 12.4, 6.4, P["wing"])
@@ -210,6 +238,10 @@ def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=N
         for k in (0.35, 0.6, 0.85):   # feather lines from the shoulder toward the tip
             line(g, 18 + (tipx - 18) * k, 39 + b + (tipy - 39 - b) * k,
                  28 + (tipx + 3 - 28) * k, 39 + b + (tipy - 39 - b) * k, P["wing_ln"])
+    if tutor == "point":                                 # held out in front, his wingtip wrapped round the end
+        ruler(g, 31, 43 + b, 63, 31 + b + tap)
+        poly_o(g, [(27, 40 + b), (34, 40 + b), (37, 42 + b), (36, 45 + b), (32, 47 + b), (27, 46 + b)], P["wing"])
+        put(g, 31, 43 + b, P["wing_ln"]); put(g, 33, 44 + b, P["wing_ln"])
     # bedtime: the pillow is tucked under his wing, sticking out behind
     if carry:
         poly_o(g, [(7, 41 + b), (29, 41 + b), (31, 43 + b), (31, 50 + b), (29, 52 + b), (7, 52 + b), (5, 50 + b), (5, 43 + b)], P["pillow"])
@@ -251,8 +283,12 @@ def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=N
         rect(g, 43, 17 + h, 45, 17 + h, P["eye"])
     else:
         rect(g, 44, 16 + h, 45, 17 + h, P["eye"]); put(g, 45, 16 + h, P["white"])
-        line(g, 43, 14 + h, 45, 15 + h, P["outline"])
+        if not tutor:
+            line(g, 43, 14 + h, 45, 15 + h, P["outline"])
     rect(g, 41, 19 + h, 42, 19 + h, P["blush"])
+    if tutor:
+        lens(g, 42, 14 + h, 47, 19 + h, (P["eye"], P["white"]))
+        line(g, 39, 16 + h, 41, 16 + h, P["frame"])          # the arm, back to his ear
     top_hat(g, 43, 5 + h)
     # effects
     shadow(fx, 26, 9 if flying else 14)
@@ -320,9 +356,11 @@ FRONT_WING = {  # left wing; the right one is mirrored
     "down": [(22, 39), (22, 47), (12, 53), (4, 57), (8, 46)],
 }
 
-def front(back=False, dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=None, flying=False):
+def front(back=False, dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=None, flying=False, tutor=None):
     g, fx = new(), []
     b = dy
+    if tutor:                                            # the pointer under one wing, on the pipe's side
+        ruler(g, *((21, 53 + b, 13, 29 + b) if back else (42, 53 + b, 50, 29 + b)))
     # spread wings sit behind the body
     if wing != "fold":
         for pts in (FRONT_WING[wing], mirror(FRONT_WING[wing])):
@@ -398,8 +436,16 @@ def front(back=False, dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, 
             rect(g, 28, 16 + h, 29, 16 + h, P["eye"]); rect(g, 34, 16 + h, 35, 16 + h, P["eye"])
         else:
             rect(g, 28, 15 + h, 28, 16 + h, P["eye"]); rect(g, 35, 15 + h, 35, 16 + h, P["eye"])
-            line(g, 27, 13 + h, 29, 14 + h, P["outline"]); line(g, 36, 13 + h, 34, 14 + h, P["outline"])
+            if not tutor:
+                line(g, 27, 13 + h, 29, 14 + h, P["outline"]); line(g, 36, 13 + h, 34, 14 + h, P["outline"])
         put(g, 27, 18 + h, P["blush"]); put(g, 36, 18 + h, P["blush"])
+        if tutor:
+            lens(g, 26, 14 + h, 30, 18 + h, (P["eye"],)); lens(g, 33, 14 + h, 37, 18 + h, (P["eye"],))
+            rect(g, 31, 15 + h, 32, 15 + h, P["frame"])
+            if not blink:                                # one dot in the middle of each lens
+                put(g, 28, 15 + h, P["lens"]); put(g, 35, 15 + h, P["lens"])
+    if tutor and back:                                   # from behind, just the arms of his glasses
+        put(g, 26, 16 + h, P["frame"]); put(g, 37, 16 + h, P["frame"])
     top_hat(g, 31.5 if False else 32, 5 + h, back=back)
     # effects
     shadow(fx, 32, 8 if flying else 12)
@@ -420,6 +466,12 @@ def front(back=False, dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, 
 # ---------- animation table ----------
 def pose(anim, f):
     """Per-frame settings shared by every direction."""
+    if anim.startswith("tutor_"):
+        return dict(pose(anim[6:], f), tutor="tuck")
+    if anim == "point":                                  # taps the thing he's explaining
+        return dict(dy=(0, 0, 1, 1)[f], blink=(f == 3), smoke_phase=f, tutor="point", tap=(0, -2, 0, -1)[f])
+    if anim == "point_quack":
+        return dict(quack=(0, 1, 2, 1)[f], hy=(0, -1, -1, 0)[f], tutor="point", tap=(0, -1, 0, -1)[f])
     if anim == "idle":
         return dict(dy=(0, 0, 1, 1)[f], blink=(f == 3), smoke_phase=f)
     if anim == "walk":
@@ -472,12 +524,15 @@ def frame(anim, direction, f):
 ANIMS = [("idle", 4), ("walk", 8), ("fly", 10), ("quack", 8)]   # name, fps
 DIRS = ["down", "up", "left", "right"]
 BEDTIME = [("carry", 8), ("sleep", 4)]                           # side views only
+TUTOR = [(f"tutor_{a}", fps) for a, fps in ANIMS]                # every direction, glasses on and pointer tucked
+POINTING = [("point", 4), ("point_quack", 8)]                    # side views only
 SLEEP_FRAMES = 8
 frames_of = lambda anim: SLEEP_FRAMES if anim == "sleep" else FRAMES
 
 if __name__ == "__main__":
     os.makedirs("out", exist_ok=True)
-    rows = [(a, d) for a, _ in ANIMS for d in DIRS] + [(a, d) for a, _ in BEDTIME for d in ("left", "right")]
+    rows = ([(a, d) for a, _ in ANIMS for d in DIRS] + [(a, d) for a, _ in BEDTIME for d in ("left", "right")]
+            + [(a, d) for a, _ in TUTOR for d in DIRS] + [(a, d) for a, _ in POINTING for d in ("left", "right")])
     sheet = Image.new("RGBA", (W * SLEEP_FRAMES, H * len(rows)), (0, 0, 0, 0))
     meta = {"frame_width": W, "frame_height": H, "animations": {}}
     cache = {}
@@ -485,7 +540,7 @@ if __name__ == "__main__":
         for f in range(frames_of(a)):
             cache[a, d, f] = frame(a, d, f)
             sheet.paste(cache[a, d, f], (f * W, r * H))
-        meta["animations"][f"{a}_{d}"] = {"row": r, "frames": frames_of(a), "fps": dict(ANIMS + BEDTIME)[a]}
+        meta["animations"][f"{a}_{d}"] = {"row": r, "frames": frames_of(a), "fps": dict(ANIMS + BEDTIME + TUTOR + POINTING)[a]}
     sheet.save("out/tao_goose_sheet.png")
     json.dump(meta, open("out/tao_goose_sheet.json", "w"), indent=2)
 

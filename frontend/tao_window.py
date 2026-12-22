@@ -77,7 +77,7 @@ BED_STEP = 8                            # px per frame: he walks to bed faster t
 BED_AWAY = 1.5                          # seconds off screen, fetching the blanket and pillow
 BED_INSET = 110                         # how far in from the edge he lies down
 TEACH_GAP = 6                           # px between him and the step he's explaining
-TEACH_BEAK = 40                         # how far down the sprite his beak is, to line it up with the step's first line
+TEACH_TIP = 64                          # how far down the sprite his pointer's tip is, to line it up with the step's first line
 TEACH_LINE = 26                         # how far down a step its first line is
 TEACH_SPEED, TEACH_TIME = 700, (0.35, 1.0)   # px per second from step to step, and the fewest and most seconds it takes
 TEACH_MAX_CHARS = 500                   # an answer at the board may run longer than other bubbles before it's cut
@@ -458,6 +458,15 @@ class TaoWindow:
 
     # ---------- animation ----------
     def current_anim(self) -> str:
+        """In tutor mode he wears his glasses and carries the pointer, and at the board he points it at the step."""
+        name = self.plain_anim()
+        if not self.tutor_was or self.bed is not None:   # they come off for bed
+            return name
+        if self.teaching() and self.wander_to is None and self.flight is None and self.state != "working":
+            return "point_quack_right" if time.monotonic() < self.quack_until else "point_right"
+        return f"tutor_{name}"
+
+    def plain_anim(self) -> str:
         now = time.monotonic()
         side = "right" if self.direction > 0 else "left"
         if self.bed is not None:
@@ -482,8 +491,8 @@ class TaoWindow:
         return self.spot is not None and self.bed is None and self.tutor_was and bool(tutor.board["steps"])
 
     def beside_step(self) -> tuple[int, int]:
-        """Standing left of the step, beak level with its first line."""
-        x, y = self.spot[0] - SPRITE_PX - TEACH_GAP, self.spot[1] + TEACH_LINE - TEACH_BEAK
+        """Standing left of the step, the tip of his pointer on its first line."""
+        x, y = self.spot[0] - SPRITE_PX - TEACH_GAP, self.spot[1] + TEACH_LINE - TEACH_TIP
         sw, sh = self.root.winfo_screenwidth(), self.root.winfo_screenheight()
         return int(min(max(x, 0), sw - SPRITE_PX)), int(min(max(y, SCREEN_TOP), sh - SPRITE_PX))
 
@@ -555,7 +564,7 @@ class TaoWindow:
         self.frame += 1
         if self.bed in ("leaving", "returning"):
             self.bed_step()
-        elif name.startswith("walk") and self.drag is None:
+        elif name.removeprefix("tutor_").startswith("walk") and self.drag is None:
             if self.wander_to is not None:
                 self.wander_step()
             else:

@@ -47,7 +47,8 @@ What the goose does by himself (`watch.py`), while Tao is open:
   coming due wakes him; dragging him doesn't. Thirty quiet seconds later he's back in bed. Settings can turn it off. From 8pm, **Send Tao to bed** on Home
   sends him early.
 
-- **Tutor mode** (`tutor.py`): switch it on in the goose's right-click menu, on the Board page, or in Settings. Tao then teaches
+- **Tutor mode** (`tutor.py`): switch it on in the goose's right-click menu, on the Board page, or in Settings. He puts on
+  glasses and carries a pointer, which he holds out at the step he's explaining (they come off for bed). Tao then teaches
   on a board of his own (the Board page) instead of answering in a bubble: one step at a time, with real formulas ($...$ is
   drawn by KaTeX, chemistry included), a question for you every few steps, and "I'm lost" to have a step redone more slowly.
   The goose stands beside the step he's explaining and says its line. He knows where the step is because he wrote it: the

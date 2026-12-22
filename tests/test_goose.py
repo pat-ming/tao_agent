@@ -359,8 +359,8 @@ def press(goose, word):
 
 def test_stands_beside_the_step_and_says_its_line():
     goose = at_the_board()
-    assert (goose.x, goose.y) == (600 - SPRITE_PX - 6, 300 + 26 - 40), "left of the step, beak level with its first line"
-    assert goose.anim == "idle_right", "facing the board"
+    assert (goose.x, goose.y) == (600 - SPRITE_PX - 6, 300 + 26 - 64), "left of the step, his pointer on its first line"
+    assert goose.anim == "point_right", "facing the board, pointer out"
     assert goose.bubble_spec[:2] == ("This is the definition.", (("Next", "next"), ("I'm lost", "lost")))
     assert goose.bubble_timer is None and not goose.is_free(), "stays until you move on, and he doesn't wander off"
     press(goose, "Next")
@@ -369,7 +369,7 @@ def test_stands_beside_the_step_and_says_its_line():
     goose.look()
     assert goose.flight, "the next step is lower down: he goes to it"
     goose.finish_flight()
-    assert (goose.x, goose.y) == (600 - SPRITE_PX - 6, 420 + 26 - 40) and goose.direction == 1
+    assert (goose.x, goose.y) == (600 - SPRITE_PX - 6, 420 + 26 - 64) and goose.direction == 1
     press(goose, "Next")
     assert goose.bubble_spec[:2] == ("Try it.", (("Answer", "answer"), ("I'm lost", "lost"))), "a question: no Next"
     press(goose, "Answer")
@@ -592,6 +592,16 @@ def test_random_evenings():
             if goose.bed == "asleep":
                 break
         assert goose.bed == "asleep" and 0 <= goose.x <= width - SPRITE_PX, (evening, goose.bed, goose.x, goose.state, goose.wander_to, goose.flight, goose.direction, goose.drag, goose.anim, goose.ask_open, goose.quack_until - time.monotonic())
+
+
+
+def test_glasses_and_pointer_in_tutor_mode_only():
+    """Every animation he can show has a tutor twin on the sheet, and he never wears them to bed."""
+    names = set(ANIMS)
+    for name in names:
+        if not name.startswith(("tutor_", "point", "carry", "sleep")):
+            assert f"tutor_{name}" in names, name
+    assert {"point_right", "point_quack_right"} <= names
 
 
 for name, test in list(globals().items()):
