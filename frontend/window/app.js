@@ -29,7 +29,6 @@ function receive(message) {
       sheet = m.sheet;
       memoryLimit = m.memory_limit;
       document.documentElement.style.setProperty("--sheet", `url(${m.png})`);
-      $("skills").replaceChildren(...m.skills.flatMap(s => [el("dt", { textContent: s.name }), el("dd", { textContent: s.description })]));
       pose($("home-goose"), "idle_down", 2.5);
       pose($("hub-goose"), "idle_down", 1.5);
       setTheme(m.theme);
@@ -46,6 +45,7 @@ function receive(message) {
     unsent(m) { if (!$("input").value) fill(m.text); toast("Tao is still busy with the last request."); },
     notes(m) { drawNotes(m.notes); },
     note(m) { if (m.name === note) drawNote(m.text); },
+    skills(m) { gotSkills(m); },
     memory(m) { if (!memoryEdited()) loadMemory(m.text); },
     memory_saved(m) {
       if (m.ok) { memoryBase = m.text; memoryChanged(); toast("Saved. New chats will use this."); }
@@ -223,6 +223,7 @@ function show(name) {
   for (const section of document.querySelectorAll(".page")) section.hidden = section.id !== name;
   if (name === "notes") { closeNote(); send({ type: "list_notes" }); }
   if (name === "memory") send({ type: "get_memory" });
+  if (name === "skills") { closeSkill(); send({ type: "list_skills" }); }
   if (name === "chat") $("input").focus();
   if (name === "hub") send({ type: "home" });
   if (name === "grades") {
@@ -666,6 +667,76 @@ function drawNote(text) {
 }
 $("note-back").onclick = () => show("notes");
 $("note-edit").onclick = () => send({ type: "edit_note", name: note });
+
+// ---------- skills ----------
+// A skill is a name, when to use it, and what to do. Tao's side turns that into the file (skill_loader.py).
+let skills = [], skillLimits = { name: 40, description: 400, body: 20000 };
+let skillOpen = null;      // {was: its name, or "" for a new one, name, description, body} as opened
+let skillArmed = false;    // Delete was clicked once
+const skillTitle = name => name.replace(/-/g, " ").replace(/^./, c => c.toUpperCase());
+const skillFields = () => ({ name: $("skill-name").value, description: $("skill-when").value, body: $("skill-what").value });
+const skillEdited = () => skillOpen && ["name", "description", "body"].some(k => skillFields()[k].trim() !== skillOpen[k].trim());
+
+function gotSkills(m) {
+  skills = m.skills;
+  skillLimits = m.limits;
+  if (m.saved) { toast("Saved. New chats will use it."); closeSkill(); }
+  if (m.deleted) { toast(skills.some(s => s.name === m.deleted) ? "Back to the one Tao came with." : "Deleted."); closeSkill(); }
+  drawSkills();
+}
+function drawSkills() {
+  $("skill-list").replaceChildren(...skills.map(s =>
+    el("button", { onclick: () => openSkill(s) },
+      el("strong", { textContent: skillTitle(s.name) }),
+      s.shipped ? el("span", { className: "tag", textContent: s.changed ? "Changed by you" : "Came with Tao" }) : "",
+      el("span", { className: "hint", textContent: s.description }))));
+  if (!skills.length) $("skill-list").append(el("p", { className: "hint", textContent: "No skills yet. Make one with New skill." }));
+}
+function openSkill(skill) {
+  skillOpen = skill ? { was: skill.name, name: skillTitle(skill.name), description: skill.description, body: skill.body }
+                    : { was: "", name: "", description: "", body: "" };
+  $("skill-name").value = skillOpen.name;
+  $("skill-when").value = skillOpen.description;
+  $("skill-what").value = skillOpen.body;
+  $("skill-name").disabled = Boolean(skill?.shipped);          // what Tao came with keeps its name
+  $("skill-kind").textContent = !skill ? "New skill" : skill.changed ? "Came with Tao, changed by you" : skill.shipped ? "Came with Tao" : "";
+  $("skill-delete").hidden = !skill || (skill.shipped && !skill.changed);
+  $("skill-list-view").hidden = true;
+  $("skill-edit").hidden = false;
+  skillArmed = false;
+  skillChanged();
+  (skill ? $("skill-what") : $("skill-name")).focus();
+}
+function closeSkill() {
+  skillOpen = null;
+  $("skill-list-view").hidden = false;
+  $("skill-edit").hidden = true;
+}
+function skillChanged() {
+  const now = skillFields(), over = now.body.length - skillLimits.body, overWhen = now.description.length - skillLimits.description;
+  const complete = now.name.trim() && now.description.trim() && now.body.trim();
+  $("skill-save").disabled = !skillEdited() || !complete || over > 0 || overWhen > 0;
+  $("skill-count").textContent = overWhen > 0 ? `"When should Tao use it?" is ${overWhen} characters too long.`
+    : over > 0 ? `"What should Tao do?" is ${over} characters too long.`
+    : skillEdited() && !complete ? "Fill in all three to save." : "";
+  const shipped = skills.find(s => s.name === skillOpen?.was)?.shipped;
+  $("skill-delete").textContent = skillArmed ? "Really? Click again" : shipped ? "Go back to Tao's version" : "Delete skill";
+  $("skill-back").textContent = skillEdited() ? "Discard changes" : "All skills";
+}
+for (const id of ["skill-name", "skill-when", "skill-what"]) $(id).oninput = skillChanged;
+$("skill-new").onclick = () => openSkill(null);
+$("skill-back").onclick = closeSkill;
+$("skill-edit").onsubmit = event => {
+  event.preventDefault();
+  if (!$("skill-save").disabled) send({ type: "save_skill", was: skillOpen.was, ...skillFields() });
+};
+$("skill-when").onkeydown = event => { if (event.key === "Enter") event.preventDefault(); };     // it's one line in the file
+$("skill-delete").onclick = () => {
+  if (skillArmed) return send({ type: "delete_skill", name: skillOpen.was });
+  skillArmed = true;
+  skillChanged();
+  setTimeout(() => { skillArmed = false; if (skillOpen) skillChanged(); }, 4000);
+};
 
 // ---------- memory ----------
 const memoryEdited = () => $("memory-text").value.trim() !== memoryBase.trim();

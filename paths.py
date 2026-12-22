@@ -1,7 +1,7 @@
 # paths.py
 # Where Tao keeps what it writes (chats, memory). Running from source, that's this folder.
 # Once Tao is a packaged .app, the app can't write inside itself, so it's the standard macOS place.
-# (Files Tao only reads, like skills/ and the sprite sheet, stay next to the code in both cases.)
+# (Files Tao only reads, like the skills it ships with and the sprite sheet, stay next to the code in both cases.)
 import sys
 from pathlib import Path
 

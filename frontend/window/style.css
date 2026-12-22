@@ -263,8 +263,20 @@ main, .page { min-height: 0; height: 100vh; }
 .setting { display: flex; gap: 12px; align-items: baseline; margin-top: 18px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 14px; }
 .setting input { flex: none; accent-color: var(--link); }
 .setting .hint { display: block; }
-#skills dt { font-weight: 600; text-transform: capitalize; margin-top: 12px; }
-#skills dd { margin: 0; color: var(--soft); }
+#skill-list-view h1 { margin: 0; }
+#skill-list-view > .hint { margin-top: 8px; }
+#skill-list { margin-top: 18px; display: grid; gap: 8px; }
+#skill-list button { width: 100%; display: grid; grid-template-columns: 1fr auto; gap: 3px 12px; text-align: left; border-radius: 12px; background-color: var(--card); padding: 12px 15px; }
+#skill-list button:hover { background-color: var(--tint); }
+#skill-list .hint { grid-column: 1 / -1; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.tag { font-size: 12px; color: var(--soft); border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; }
+#skill-edit { display: flex; flex-direction: column; }
+#skill-edit label { font-weight: 600; margin: 18px 0 6px; }
+#skill-edit input, #skill-edit textarea { font: inherit; line-height: 1.55; color: inherit; background: var(--field); border: 1px solid var(--line); border-radius: 12px; padding: 9px 12px; resize: vertical; }
+#skill-edit input:disabled { color: var(--soft); }
+#skill-count { min-height: 1.5em; margin: 8px 0 4px; }
+#skill-edit > .bar:last-child { justify-content: flex-end; }
+#skill-delete { margin-right: auto; color: var(--soft); }
 #toast { position: fixed; bottom: 100px; left: calc(50% + 120px); transform: translateX(-50%); max-width: 420px; background: var(--ink); color: var(--base); border-radius: 12px; box-shadow: var(--shadow); padding: 9px 15px; }
 #toast button { margin-left: 12px; padding: 2px 10px; border-color: currentColor; }
 
@@ -280,3 +292,4 @@ main, .page { min-height: 0; height: 100vh; }
   #starters { margin-top: 14px; gap: 8px; }
   #starters button { padding: 9px 13px; }
 }
+#skill-new { display: flex; align-items: center; gap: 7px; }

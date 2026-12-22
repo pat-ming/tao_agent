@@ -32,7 +32,7 @@ import wrapped
 from canvas_tools import SITE
 from core.chats import picture_in
 from paths import PACKAGED, SOURCE_DIR
-from skill_loader import list_skills
+import skill_loader
 
 SHEET = SOURCE_DIR / "out" / "tao_goose_sheet"
 DOWNLOADS = Path.home() / "Downloads"
@@ -215,7 +215,6 @@ class AppWindow:
             meta = json.loads(SHEET.with_suffix(".json").read_text())
             png = base64.b64encode(SHEET.with_suffix(".png").read_bytes()).decode()
             self.send({"type": "hello", "sheet": meta, "png": f"data:image/png;base64,{png}",
-                       "skills": [{k: s[k] for k in ("name", "description")} for s in list_skills()],
                        "memory_limit": memory.MAX_CHARS, "theme": settings.load()["theme"]})
             self.send_state()
             waiting, self.first_messages = self.first_messages, []
@@ -284,6 +283,14 @@ class AppWindow:
             path = str(notes.note_path(message["name"]))
             if tools.run_subprocess("open", [path])[0] != 0:      # no default app for .md files
                 tools.run_subprocess("open", ["-e", path])
+        elif kind == "list_skills":
+            self.send_skills()
+        elif kind == "save_skill":
+            saved = skill_loader.save_skill(message["name"], message["description"], message["body"], message.get("was", ""))
+            self.send_skills(saved=saved["name"])
+        elif kind == "delete_skill":
+            skill_loader.delete_skill(message["name"])
+            self.send_skills(deleted=message["name"])
         elif kind == "get_memory":
             self.send({"type": "memory", "text": memory.load_memory()})
         elif kind == "save_memory":
@@ -301,6 +308,10 @@ class AppWindow:
         elif kind == "open_link":
             if message["url"].startswith(("https://", "http://")):
                 tools.run_subprocess("open", [message["url"]])
+
+    def send_skills(self, **what) -> None:
+        self.send({"type": "skills", **what, "limits": skill_loader.MOST, "skills": [
+            {key: skill[key] for key in ("name", "description", "body", "shipped", "changed")} for skill in skill_loader.list_skills()]})
 
     def send_note(self, name: str, text: str) -> None:
         self.send({"type": "note", "name": name, "text": text})

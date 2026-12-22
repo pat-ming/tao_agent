@@ -31,6 +31,8 @@ and both share one live chat. Ask in the window and the goose gets to work; appr
 - **Starters:** what's due, missing work, grades, announcements, explain something, quiz me. Edit `STARTERS` in `frontend/window/app.js`.
 - **Notes:** everything `save_note` saved. Checkboxes can be ticked, and that changes the file.
 - **Memory:** read and edit what Tao has learned about you.
+- **Skills:** teach Tao how you like something done by filling in three boxes: a name, when to use it, and what to do. No file
+  format to learn. Change or delete them any time; new chats use the change. The ones Tao came with can be changed too.
 - **Day and Night:** the switch at the bottom left. Tao remembers it in `settings.json`. Both are WashU Red and shades of it, set at the top of `frontend/window/style.css`.
 - **Settings:** turn "Ask before acting" off until Tao restarts, turn reminders and alerts on or off, and see its skills.
 
@@ -54,7 +56,7 @@ How it fits together:
 - `paths.py` decides where chats and memory go: this folder when run from source, `~/Library/Application Support/Tao` in a packaged app.
 
 `python tests/test_session.py` tests the shared parts without using the API, and `test_todo`, `test_plan`,
-`test_grades`, `test_watch`, `test_goose` and `test_wrapped` in the same folder test the to-do list, breaking tasks down, grade math,
+`test_grades`, `test_watch`, `test_goose`, `test_skills` and `test_wrapped` in the same folder test the to-do list, breaking tasks down, grade math,
 reminders and alerts, how the goose tells you, and the Wrapped card.
 
 ## Study helper (in progress)
@@ -177,7 +179,10 @@ description: When Tao should use this skill.
 ```
 
 Only the names and descriptions go into Tao's system prompt. When a request matches one, Tao calls
-`read_skill` to load the whole guide. To add a skill, drop a new `.md` file in `skills/` and restart Tao.
+`read_skill` to load the whole guide. To add a skill, use the Skills page in the Tao window, or drop a new `.md`
+file in `skills/`; the next new chat has it. In the packaged app, skills you make are kept in
+`~/Library/Application Support/Tao/skills` (the app can't write inside itself, and an update would wipe them). One of
+yours with the same name as one Tao came with replaces it, and deleting yours brings Tao's back.
 
 - `canvas`: get around WashU's Canvas (wustl.instructure.com) and pull together a to-do list, what's due,
   grades, an announcements digest or a course summary. It only reads Canvas and saves the result with `save_note`.
