@@ -42,8 +42,9 @@ class Goose(TaoWindow):
         self.anims, self.night, self.idle, self.asked = ANIMS, False, 0.0, 0
         self.bubble = Obj(delete=lambda _what: None)
         self.bubble_win = Obj(withdraw=lambda: None, deiconify=lambda: None, lift=lambda: None, wm_attributes=lambda *a: None)
-        self.marked = 0.0
-    def is_night(self): return self.night
+        self.marked, self.clock = 0.0, None
+        self.session.busy = False
+    def hour(self): return self.clock if self.clock is not None else (23 if self.night else 12)
     def idle_for(self): return self.idle if self.last_used < self.marked else 0.0      # anything he's used for resets it
     def rest(self, seconds):
         """Pretend he's been left alone this long."""
@@ -256,6 +257,49 @@ def test_a_request_or_news_wakes_him_wherever_he_is():
                 assert goose.anim.startswith("walk"), "pacing while he thinks"
 
 
+def test_sent_to_bed_from_home():
+    def send(goose):
+        goose.events.put(("bed", None))
+        goose.look()
+    goose = Goose()
+    goose.clock = 19
+    send(goose)
+    assert goose.bed is None and "not bedtime" in goose.bubble_spec[0], "before 8pm"
+    goose = Goose()
+    goose.clock = 20                                 # too early for him to go by himself
+    goose.rest(BED_AFTER)
+    goose.maybe_bed()
+    assert goose.bed is None
+    goose.rest(0)                                    # even though you only just used him
+    goose.wander_to, goose.bubble_spec = 500, ("hi", (), None)
+    send(goose)
+    assert goose.bed == "leaving" and goose.wander_to is None and goose.bubble_spec is None
+    for _ in range(400):
+        goose.frames(1)
+        goose.maybe_bed()
+    assert goose.bed == "asleep", "and he stays asleep, though it isn't 10 yet"
+    send(goose)
+    assert goose.bed == "asleep", "pressing it again changes nothing"
+    goose.click()
+    goose.rest(BED_AFTER)
+    goose.maybe_bed()
+    assert goose.bed is None, "woken before 10, he stays up"
+    goose.clock = 22
+    goose.maybe_bed()
+    assert goose.bed == "leaving", "until 10"
+    busy = Goose()
+    busy.clock, busy.session.busy, busy.state = 21, True, "thinking"
+    send(busy)
+    assert busy.bed is None and "finish" in busy.bubble_spec[0]
+    late = Goose()
+    late.clock = 2
+    send(late)
+    assert late.bed == "leaving"
+    late.clock = 6
+    late.maybe_bed()
+    assert late.bed is None, "up at 6"
+
+
 def test_gets_up_in_the_morning():
     goose = Goose()
     to_bed(goose)
@@ -289,6 +333,8 @@ def test_random_evenings():
             act = rng.random()
             if act < .04:
                 goose.night = not goose.night
+            elif act > .97:
+                goose.events.put(("bed", None))
             elif act < .12:
                 goose.rest(rng.choice([0, BED_AFTER]))
             elif act < .16 and 0 <= goose.x <= width - SPRITE_PX:

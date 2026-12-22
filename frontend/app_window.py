@@ -53,6 +53,7 @@ class AppWindow:
         self.picture = None                      # what you selected on screen, until you ask about it
         self.pointing = False
         self.card = None                         # the last Wrapped card
+        self.send_to_bed = lambda: None          # set by the goose (tao_window.py)
         todo.listeners.append(self.send_home)
         news.listeners.append(self.send_home)
         tools.shows_notes = lambda: self.is_open() and session.surface == "window"
@@ -241,6 +242,8 @@ class AppWindow:
         elif kind == "home":
             self.send_home()
             self.check_canvas()
+        elif kind == "bedtime":
+            self.send_to_bed()
         elif kind == "todo_add":
             todo.add(message["title"], message.get("due", ""))
         elif kind == "todo_change":

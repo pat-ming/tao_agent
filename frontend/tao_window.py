@@ -14,7 +14,7 @@ Tao's states (animation names come from the sprite sheet):
   working   -> fly_down    (running a tool)
   talking   -> quack_down  (for a moment whenever Tao says something)
 
-Bedtime (self.bed), from 10pm to 6am once you've left him alone for five minutes:
+Bedtime (self.bed), from 10pm to 6am once you've left him alone for five minutes, or from 8pm if you send him (Home):
   leaving   -> walk_left/right   off the nearer side of the screen
   away      -> (off screen)      fetching his things
   returning -> carry_left/right  back with a blanket in his beak and a pillow under his wing
@@ -66,6 +66,7 @@ FLY_FPS = 60                            # flight moves on its own 60 fps timer, 
 COME_WITHIN = 500                       # px from the mouse that count as already beside you
 COME_BESIDE = 280                       # how far from the mouse Tao lands when he comes to tell you something
 BED_FROM, BED_UNTIL = 22, 6             # he sleeps from 10pm to 6am, by this Mac's clock
+BED_ALLOWED_FROM = 20                   # from 8pm you can send him to bed early, from Home
 BED_AFTER = 5 * 60                      # seconds without being used before he goes (back) to bed
 BED_CHECK_EVERY = 5                     # seconds
 BED_STEP = 8                            # px per frame: he walks to bed faster than he strolls
@@ -126,6 +127,7 @@ class TaoWindow:
         self.session = Session(model)
         self.session.listeners.append(lambda kind, payload: self.events.put((kind, payload)))
         self.app_window = AppWindow(self.session)
+        self.app_window.send_to_bed = lambda: self.events.put(("bed", None))
         self.daily = Daily(lambda text: self.events.put(("news", {"text": text})))
         self.watcher = Watcher(lambda item: self.events.put(("news", item)),
                                daily_is_on=lambda: bool(daily_state()["follow"]),
@@ -346,6 +348,9 @@ class TaoWindow:
         return None if math.hypot(x - self.x, y - self.y) < SPRITE_PX else (int(x), int(y))
 
     def handle(self, kind: str, payload) -> None:
+        if kind == "bed":
+            self.sent_to_bed()
+            return
         if kind != "news":                           # a request, from here or the Tao window
             self.wake()
         if kind == "started":
@@ -475,9 +480,16 @@ class TaoWindow:
         self.home_x = self.x                        # pacing while thinking centers on the new spot
 
     # ---------- bedtime ----------
+    def hour(self) -> int:
+        return datetime.now().hour
+
     def is_night(self) -> bool:
-        hour = datetime.now().hour
-        return hour >= BED_FROM or hour < BED_UNTIL
+        """When he goes to bed by himself."""
+        return self.hour() >= BED_FROM or self.hour() < BED_UNTIL
+
+    def may_sleep(self) -> bool:
+        """When he can be asleep at all: you can send him to bed from 8pm."""
+        return self.hour() >= BED_ALLOWED_FROM or self.hour() < BED_UNTIL
 
     def idle_for(self) -> float:
         """Seconds since you last did something with Tao (not with the Mac: he sleeps while you work)."""
@@ -488,13 +500,33 @@ class TaoWindow:
         self.maybe_bed()
 
     def maybe_bed(self) -> None:
-        if self.bed is not None and not self.is_night():
+        if self.bed is not None and not self.may_sleep():
             self.wake()                              # morning: he gets up by himself
         elif (self.bed is None and self.is_night() and self.idle_for() >= BED_AFTER and self.is_free()
               and self.bubble_spec is None and not self.news and settings.load()["sleep"] == "on"):
-            sw = self.root.winfo_screenwidth()
-            self.bed_side = self.direction = -1 if self.x + SPRITE_PX / 2 < sw / 2 else 1
-            self.bed = "leaving"
+            self.go_to_bed()
+
+    def go_to_bed(self) -> None:
+        sw = self.root.winfo_screenwidth()
+        self.bed_side = self.direction = -1 if self.x + SPRITE_PX / 2 < sw / 2 else 1
+        self.bed = "leaving"
+
+    def sent_to_bed(self) -> None:
+        """You pressed "Send Tao to bed" on Home. He goes now, whatever he was idly doing, but not mid-request."""
+        if self.bed is not None:
+            return
+        if not self.may_sleep():                     # Home was left open since the evening before
+            self.say("It's not bedtime yet!")
+        elif self.session.busy or self.state != "idle" or self.pending_confirm is not None:
+            self.while_busy("Let me finish this first.")
+        elif self.drag is None:
+            if self.wander_to is not None:
+                self.stop_wandering()
+            if self.flight is not None:
+                self.land()
+            self.close_ask()
+            self.clear_bubble()
+            self.go_to_bed()
 
     def bed_step(self) -> None:
         """One frame of walking off to fetch his things, or back with them."""

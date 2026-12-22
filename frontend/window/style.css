@@ -293,3 +293,5 @@ main, .page { min-height: 0; height: 100vh; }
   #starters button { padding: 9px 13px; }
 }
 #skill-new { display: flex; align-items: center; gap: 7px; }
+#bedtime { display: inline-flex; align-items: center; gap: 5px; margin: 8px 0 0 -8px; }
+#bedtime .icon { width: 14px; height: 14px; }

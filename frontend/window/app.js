@@ -356,6 +356,7 @@ function drawHome() {
   const hour = new Date().getHours();
   $("hub-greeting").textContent = hour < 5 ? "Still up?" : hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   $("hub-line").textContent = gooseLine();
+  $("bedtime").hidden = !(hour >= 20 || hour < 6);        // the same hours as BED_ALLOWED_FROM in tao_window.py
   drawTodo();
   drawNews();
   $("wrap-offer").hidden = !home.wrap;
@@ -667,6 +668,8 @@ function drawNote(text) {
 }
 $("note-back").onclick = () => show("notes");
 $("note-edit").onclick = () => send({ type: "edit_note", name: note });
+
+$("bedtime").onclick = () => { send({ type: "bedtime" }); toast("Night, Tao. Click him if you need him."); };
 
 // ---------- skills ----------
 // A skill is a name, when to use it, and what to do. Tao's side turns that into the file (skill_loader.py).
