@@ -7,7 +7,8 @@ from paths import DATA_DIR, write_private
 PATH = DATA_DIR / "settings.json"
 CHOICES = {"theme": ("night", "day"),        # the first of each is the default
            "reminders": ("on", "off"),       # the goose tells you what's due soon
-           "alerts": ("on", "off")}          # and what changed on Canvas
+           "alerts": ("on", "off"),          # and what changed on Canvas
+           "sleep": ("on", "off")}           # the goose goes to bed at 10pm
 
 
 def load() -> dict:

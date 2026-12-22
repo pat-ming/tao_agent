@@ -42,6 +42,10 @@ What the goose does by himself (`watch.py`), while Tao is open:
 - **Alerts:** about once an hour he checks Canvas in a quiet moment, and tells you about new, moved or removed work, missing marks and
   posted grades (never the score, in case someone's looking at your screen). Only if Chrome is open, and not while you're away.
 
+- **Bedtime:** from 10pm to 6am, once you've left him alone for five minutes, he walks off the nearer side of the screen, comes
+  back with a blanket in his beak and a pillow under his wing, and goes to sleep. Click him, ask for something, or a reminder
+  coming due wakes him; dragging him doesn't. Five quiet minutes later he's back in bed. Settings can turn it off.
+
 **Explain something on screen:** in the goose's right-click menu, or next to the chat box. Drag a box around anything and ask about it
 (`point.py`). Only what you select is captured, it goes to Claude with your question, and it's kept in that chat until you delete the chat.
 The app running Tao needs Screen Recording permission.

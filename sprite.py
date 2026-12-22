@@ -1,6 +1,7 @@
 """Tao the goose: original pixel-art sprite sheet. 64x64 frames, transparent background.
 
-Rows: idle, walk, fly, quack  x  down, up, left, right  (4 frames each).
+Rows: idle, walk, fly, quack  x  down, up, left, right  (4 frames each),
+then bedtime: carry (walking with a blanket and pillow) and sleep, left and right.
 Everything is drawn by this script. The palette is at the top; rerun to regenerate.
 """
 import json
@@ -38,6 +39,12 @@ PAL = {
     "ember":   (255, 170, 60, 255),
     "smoke":   (220, 226, 236, 210),
     "mark":    (90, 200, 220, 255),
+    "blanket": (186, 12, 47, 255),     # WashU Red, like the Tao window
+    "blanket_hi": (226, 72, 98, 255),
+    "blanket_sh": (132, 8, 36, 255),
+    "pillow":  (206, 226, 250, 255),   # pale blue, so it doesn't vanish against his belly
+    "pillow_sh": (160, 186, 226, 255),
+    "zzz":     (236, 240, 250, 255),
     "shadow":  (0, 0, 0, 60),
 }
 P = PAL
@@ -153,7 +160,7 @@ SIDE_WING = {
     "down": [(16, 41), (31, 41), (28, 50), (22, 59), (17, 59), (15, 51)],
 }
 
-def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=None, flying=False):
+def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=None, flying=False, carry=False):
     """dy moves the whole bird, hy moves just the head, step = walk phase 0-3."""
     g, fx = new(), []
     b = dy
@@ -203,6 +210,16 @@ def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=N
         for k in (0.35, 0.6, 0.85):   # feather lines from the shoulder toward the tip
             line(g, 18 + (tipx - 18) * k, 39 + b + (tipy - 39 - b) * k,
                  28 + (tipx + 3 - 28) * k, 39 + b + (tipy - 39 - b) * k, P["wing_ln"])
+    # bedtime: the pillow is tucked under his wing, sticking out behind
+    if carry:
+        poly_o(g, [(7, 41 + b), (29, 41 + b), (31, 43 + b), (31, 50 + b), (29, 52 + b), (7, 52 + b), (5, 50 + b), (5, 43 + b)], P["pillow"])
+        rect(g, 7, 50 + b, 29, 51 + b, P["pillow_sh"])
+        rect(g, 6, 44 + b, 6, 49 + b, P["pillow_sh"])
+        for x in (11, 17, 23):                                         # a few stitches
+            put(g, x, 46 + b, P["pillow_sh"]); put(g, x + 1, 47 + b, P["pillow_sh"])
+        poly_o(g, [(12, 38 + b), (30, 37 + b), (33, 40 + b), (30, 44 + b), (16, 45 + b), (10, 42 + b)], P["wing"])   # the wing holding it
+        for x in range(14, 30, 4):
+            put(g, x, 40 + b, P["wing_ln"]); put(g, x + 1, 41 + b, P["wing_ln"]); put(g, x + 2, 40 + b, P["wing_ln"])
     # head (small, like a real goose)
     h = b + hy
     ellipse(g, 43, 17 + h, 4.3, 3.7, P["body"])
@@ -218,9 +235,17 @@ def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=N
         line(g, 47, 19 + h, 53, 19 + h, P["bill_sh"])
     put(g, 48, 16 + h, P["bill_sh"])
     p = h + drop
-    line(g, 50, 20 + p, 56, 22 + p, P["stem"]); line(g, 50, 21 + p, 56, 23 + p, P["stem"])
-    rect(g, 53, 21 + p, 54, 22 + p, P["band_hi"])
-    pipe_bowl(g, 56, 18 + p)
+    if carry:                                            # the blanket hangs from his bill and sways as he walks
+        sway = (0, 1, 0, -1)[step or 0]
+        poly(g, [(50, 19 + h), (56, 19 + h), (59 + sway, 30 + h), (58 + sway, 42 + b), (49 + sway, 42 + b), (50, 30 + h)], P["blanket"])
+        line(g, 53, 21 + h, 54 + sway, 41 + b, P["blanket_hi"])
+        line(g, 51, 24 + h, 51 + sway, 41 + b, P["blanket_sh"])
+        line(g, 56, 23 + h, 57 + sway, 41 + b, P["blanket_sh"])
+        rect(g, 50 + sway, 42 + b, 57 + sway, 42 + b, P["blanket_sh"])
+    else:
+        line(g, 50, 20 + p, 56, 22 + p, P["stem"]); line(g, 50, 21 + p, 56, 23 + p, P["stem"])
+        rect(g, 53, 21 + p, 54, 22 + p, P["band_hi"])
+        pipe_bowl(g, 56, 18 + p)
     # face
     if blink:
         rect(g, 43, 17 + h, 45, 17 + h, P["eye"])
@@ -235,6 +260,53 @@ def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=N
         smoke(fx, 58, 18 + p, smoke_phase)
     if quack:
         marks(fx, [(55, 12 + h, 56, 9 + h), (58, 13 + h, 61, 10 + h), (60, 16 + h, 63, 15 + h)][:quack + 1])
+    return g, fx
+
+
+# ---------- asleep (faces right; left is this, mirrored) ----------
+def letter_z(fx, x, y, size, backwards=False):
+    """backwards: drawn mirrored, for the frame that gets flipped to face left, so it still reads as a Z."""
+    fx.append(("line", x, y, x + size, y, P["zzz"]))
+    fx.append(("line", x, y, x + size, y + size, P["zzz"]) if backwards else ("line", x + size, y, x, y + size, P["zzz"]))
+    fx.append(("line", x, y + size, x + size, y + size, P["zzz"]))
+
+def sleeping(f, facing_left=False):
+    """Lying down under his blanket, head on the pillow, hat still on. He breathes; Zs float up and away."""
+    g, fx = new(), []
+    up = (0, 0, 1, 1, 1, 1, 0, 0)[f]                                 # breathing in lifts his back
+    # pillow
+    ellipse(g, 46, 54, 11, 5, P["pillow"])
+    ellipse(g, 46, 57, 9, 2, P["pillow_sh"], only=[P["pillow"]])
+    # tail poking out the back of the blanket
+    poly(g, [(1, 46), (9, 46), (9, 53), (4, 51)], P["body"])
+    poly(g, [(3, 49), (9, 49), (9, 54), (5, 52)], P["rump"])
+    # body under the blanket
+    ellipse(g, 23, 50 - up / 2, 17, 8.5 + up / 2, P["blanket"])
+    rect(g, 6, 55, 40, 59, P["blanket"])
+    ellipse(g, 23, 49 - up / 2, 14, 5, P["blanket_hi"], only=[P["blanket"]])
+    ellipse(g, 23, 51 - up / 2, 15, 6, P["blanket"], only=[P["blanket_hi"]])
+    for x in (12, 20, 28, 36):                                       # stripes
+        line(g, x, 46 - up, x - 2, 59, P["blanket_sh"])
+    rect(g, 6, 59, 40, 59, P["blanket_sh"])
+    # the folded-back top edge, and his chest and neck coming out of it
+    ellipse(g, 39, 49, 5, 6, P["body"])
+    ellipse(g, 39, 51, 4, 3.5, P["belly"], only=[P["body"]])
+    line(g, 35, 44 - up, 38, 56, P["pillow"]); line(g, 36, 44 - up, 39, 56, P["pillow"])
+    # head on the pillow
+    ellipse(g, 46, 48, 4.3, 3.7, P["body"])
+    ellipse(g, 46, 46.5, 2.6, 1.3, P["body_hi"], only=[P["body"]])
+    poly(g, [(49, 47), (57, 49), (57, 50), (49, 51)], P["bill"])
+    line(g, 50, 50, 56, 50, P["bill_sh"])
+    rect(g, 46, 48, 48, 48, P["eye"])                                # closed
+    put(g, 45, 47, P["eye"])
+    rect(g, 44, 50, 45, 50, P["blush"])
+    top_hat(g, 46, 36)
+    shadow(fx, 30, 26)
+    # Two Zs, half a cycle apart: each starts small by his head, drifts up and away, growing, and leaves the frame.
+    for start in (0, SLEEP_FRAMES // 2):
+        age = (f - start) % SLEEP_FRAMES
+        if age < SLEEP_FRAMES - 1:                                   # gone for a beat before the next one
+            letter_z(fx, 53 + age + (age % 2), 38 - 5 * age, 2 + (age + 1) // 2, backwards=facing_left)
     return g, fx
 
 
@@ -353,11 +425,15 @@ def pose(anim, f):
         return dict(dy=(-2, -3, -4, -3)[f], wing=("up", "mid", "down", "mid")[f], flying=True, smoke_phase=f)
     if anim == "quack":
         return dict(quack=(0, 1, 2, 1)[f], hy=(0, -1, -1, 0)[f])
+    if anim == "carry":                                  # no smoke: the pipe's out for the night
+        return dict(dy=(0, -1, 0, -1)[f], step=f, carry=True)
     raise ValueError(anim)
 
 def frame(anim, direction, f):
-    kw = pose(anim, f)
-    if direction == "down":
+    kw = pose(anim, f) if anim != "sleep" else {}
+    if anim == "sleep":
+        g, fx = sleeping(f, facing_left=direction == "left")
+    elif direction == "down":
         g, fx = front(back=False, **kw)
     elif direction == "up":
         kw.pop("blink", None)
@@ -392,18 +468,21 @@ def frame(anim, direction, f):
 
 ANIMS = [("idle", 4), ("walk", 8), ("fly", 10), ("quack", 8)]   # name, fps
 DIRS = ["down", "up", "left", "right"]
+BEDTIME = [("carry", 8), ("sleep", 4)]                           # side views only
+SLEEP_FRAMES = 8
+frames_of = lambda anim: SLEEP_FRAMES if anim == "sleep" else FRAMES
 
 if __name__ == "__main__":
     os.makedirs("out", exist_ok=True)
-    rows = [(a, d) for a, _ in ANIMS for d in DIRS]
-    sheet = Image.new("RGBA", (W * FRAMES, H * len(rows)), (0, 0, 0, 0))
+    rows = [(a, d) for a, _ in ANIMS for d in DIRS] + [(a, d) for a, _ in BEDTIME for d in ("left", "right")]
+    sheet = Image.new("RGBA", (W * SLEEP_FRAMES, H * len(rows)), (0, 0, 0, 0))
     meta = {"frame_width": W, "frame_height": H, "animations": {}}
     cache = {}
     for r, (a, d) in enumerate(rows):
-        for f in range(FRAMES):
+        for f in range(frames_of(a)):
             cache[a, d, f] = frame(a, d, f)
             sheet.paste(cache[a, d, f], (f * W, r * H))
-        meta["animations"][f"{a}_{d}"] = {"row": r, "frames": FRAMES, "fps": dict(ANIMS)[a]}
+        meta["animations"][f"{a}_{d}"] = {"row": r, "frames": frames_of(a), "fps": dict(ANIMS + BEDTIME)[a]}
     sheet.save("out/tao_goose_sheet.png")
     json.dump(meta, open("out/tao_goose_sheet.json", "w"), indent=2)
 

@@ -81,6 +81,26 @@
       "row": 15,
       "frames": 4,
       "fps": 8
+    },
+    "carry_left": {
+      "row": 16,
+      "frames": 4,
+      "fps": 8
+    },
+    "carry_right": {
+      "row": 17,
+      "frames": 4,
+      "fps": 8
+    },
+    "sleep_left": {
+      "row": 18,
+      "frames": 8,
+      "fps": 4
+    },
+    "sleep_right": {
+      "row": 19,
+      "frames": 8,
+      "fps": 4
     }
   }
 }

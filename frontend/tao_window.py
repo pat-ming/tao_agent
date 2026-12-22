@@ -13,6 +13,12 @@ Tao's states (animation names come from the sprite sheet):
   thinking  -> walk_left/right, pacing back and forth (waiting on Claude)
   working   -> fly_down    (running a tool)
   talking   -> quack_down  (for a moment whenever Tao says something)
+
+Bedtime (self.bed), from 10pm to 6am once you've left him alone for five minutes:
+  leaving   -> walk_left/right   off the nearer side of the screen
+  away      -> (off screen)      fetching his things
+  returning -> carry_left/right  back with a blanket in his beak and a pillow under his wing
+  asleep    -> sleep_left/right  until you click him, ask for something, or he has news. Dragging doesn't wake him.
 """
 import json
 import math
@@ -22,11 +28,13 @@ import signal
 import threading
 import time
 import tkinter as tk
+from datetime import datetime
 import tkinter.font
 from pathlib import Path
 
 from PIL import Image
 
+import settings
 from core.session import Session
 from frontend.app_window import AppWindow
 from study.daily import Daily, load_state as daily_state
@@ -57,6 +65,12 @@ FLY_BOB = 5                             # px of up-and-down wing-beat bob in mid
 FLY_FPS = 60                            # flight moves on its own 60 fps timer, smoother than the sprite's frames
 COME_WITHIN = 500                       # px from the mouse that count as already beside you
 COME_BESIDE = 280                       # how far from the mouse Tao lands when he comes to tell you something
+BED_FROM, BED_UNTIL = 22, 6             # he sleeps from 10pm to 6am, by this Mac's clock
+BED_AFTER = 5 * 60                      # seconds without being used before he goes (back) to bed
+BED_CHECK_EVERY = 5                     # seconds
+BED_STEP = 8                            # px per frame: he walks to bed faster than he strolls
+BED_AWAY = 1.5                          # seconds off screen, fetching the blanket and pillow
+BED_INSET = 110                         # how far in from the edge he lies down
 QUACK_SECONDS = 1.2
 BUBBLE_MAX_CHARS = 280
 
@@ -158,6 +172,9 @@ class TaoWindow:
         self.ask_box = None                         # built on first use, then reused
         self.ask_open = False
         self.pending_confirm = None                 # (question, on_answer) while waiting on Yes/No
+        self.bed = None                             # None (up), "leaving", "away", "returning" or "asleep"
+        self.bed_side = 1                           # the side of the screen he went to: -1 left, 1 right
+        self.last_used = time.monotonic()           # when you last did something with him
 
         # Bound on the whole canvas (not the "sprite" tag): the sprite's rectangles are redrawn
         # every frame, and a drag shouldn't break when the shape under the mouse is replaced.
@@ -189,6 +206,7 @@ class TaoWindow:
         self.poll()
         self.schedule_wander()
         self.schedule_flight()
+        self.schedule_bed()
         self.daily.start()
         self.watcher.start()
         self.root.mainloop()
@@ -206,6 +224,7 @@ class TaoWindow:
         Not tkinter's simpledialog: that one is modal (it grabs all input) and opened on top of
         Tao. On macOS, Tk then sent those clicks to the always-on-top sprite window, the grab
         threw them away, and neither OK, Cancel nor Tao responded."""
+        self.wake()
         if self.session.busy:
             self.while_busy("One thing at a time! I'm still on the last one.")
             return
@@ -266,6 +285,7 @@ class TaoWindow:
 
     def point(self) -> None:
         """Select part of the screen and ask about it, in the Tao window (an explanation won't fit in a bubble)."""
+        self.wake()
         if self.session.busy:
             self.while_busy("One thing at a time! I'm still on the last one.")
             return
@@ -277,6 +297,7 @@ class TaoWindow:
         threading.Thread(target=work, daemon=True).start()
 
     def forget(self) -> None:
+        self.wake()
         if not self.session.delete(self.session.chat["id"]):
             self.while_busy("Let me finish this first.")
             return
@@ -294,6 +315,8 @@ class TaoWindow:
                 self.handle(kind, payload)
         except queue.Empty:
             pass
+        if self.news and self.bed is not None:      # a deadline at midnight is worth waking up for
+            self.wake()
         if self.news and self.is_free() and self.bubble_spec is None:
             self.tell_news(self.news.pop(0))
         self.root.after(50, self.poll)
@@ -323,8 +346,10 @@ class TaoWindow:
         return None if math.hypot(x - self.x, y - self.y) < SPRITE_PX else (int(x), int(y))
 
     def handle(self, kind: str, payload) -> None:
+        if kind != "news":                           # a request, from here or the Tao window
+            self.wake()
         if kind == "started":
-            if self.wander_to is not None:
+            if self.wander_to is not None and not self.off_screen():     # if he's off fetching his blanket, he keeps coming
                 self.stop_wandering()
         elif kind == "thinking":
             self.state = "thinking"
@@ -377,6 +402,7 @@ class TaoWindow:
             self.say(message)
 
     def say(self, text: str) -> None:
+        self.wake()                                  # he doesn't talk in his sleep
         self.quack_until = time.monotonic() + QUACK_SECONDS
         self.show_bubble(text, seconds=min(15, max(4, 3 + len(text) / 15)))
 
@@ -384,6 +410,8 @@ class TaoWindow:
     def current_anim(self) -> str:
         now = time.monotonic()
         side = "right" if self.direction > 0 else "left"
+        if self.bed is not None:
+            return {"asleep": "sleep", "returning": "carry"}.get(self.bed, "walk") + f"_{side}"
         if now < self.quack_until:
             return "quack_down"
         if self.flight is not None:
@@ -404,7 +432,9 @@ class TaoWindow:
         self.draw_sprite(frames[self.frame % len(frames)])
         delay = 1000 // fps
         self.frame += 1
-        if name.startswith("walk") and self.drag is None:
+        if self.bed in ("leaving", "returning"):
+            self.bed_step()
+        elif name.startswith("walk") and self.drag is None:
             if self.wander_to is not None:
                 self.wander_step()
             else:
@@ -430,7 +460,7 @@ class TaoWindow:
     def is_free(self) -> bool:
         """Nothing going on: no request, no drag, Ask box closed, not already strolling or flying."""
         return not (self.session.busy or self.state != "idle" or self.drag is not None or self.ask_open
-                    or self.wander_to is not None or self.flight is not None)
+                    or self.wander_to is not None or self.flight is not None or self.bed is not None)
 
     def wander_step(self) -> None:
         step = min(WALK_STEP, abs(self.wander_to - self.x))
@@ -443,6 +473,62 @@ class TaoWindow:
     def stop_wandering(self) -> None:
         self.wander_to = None
         self.home_x = self.x                        # pacing while thinking centers on the new spot
+
+    # ---------- bedtime ----------
+    def is_night(self) -> bool:
+        hour = datetime.now().hour
+        return hour >= BED_FROM or hour < BED_UNTIL
+
+    def idle_for(self) -> float:
+        """Seconds since you last did something with Tao (not with the Mac: he sleeps while you work)."""
+        return time.monotonic() - self.last_used
+
+    def schedule_bed(self) -> None:
+        self.root.after(BED_CHECK_EVERY * 1000, self.schedule_bed)
+        self.maybe_bed()
+
+    def maybe_bed(self) -> None:
+        if self.bed is not None and not self.is_night():
+            self.wake()                              # morning: he gets up by himself
+        elif (self.bed is None and self.is_night() and self.idle_for() >= BED_AFTER and self.is_free()
+              and self.bubble_spec is None and not self.news and settings.load()["sleep"] == "on"):
+            sw = self.root.winfo_screenwidth()
+            self.bed_side = self.direction = -1 if self.x + SPRITE_PX / 2 < sw / 2 else 1
+            self.bed = "leaving"
+
+    def bed_step(self) -> None:
+        """One frame of walking off to fetch his things, or back with them."""
+        sw = self.root.winfo_screenwidth()
+        if self.bed == "leaving":
+            self.x += self.bed_side * BED_STEP
+            if self.x <= -SPRITE_PX or self.x >= sw:             # out of sight
+                self.bed = "away"
+                self.root.after(int(BED_AWAY * 1000), self.come_back)
+        else:
+            spot = BED_INSET if self.bed_side < 0 else sw - SPRITE_PX - BED_INSET
+            self.x += self.direction * min(BED_STEP, abs(spot - self.x))
+            if self.x == spot:
+                self.bed, self.home_x = "asleep", self.x
+        self.move_window()
+
+    def off_screen(self) -> bool:
+        return self.x < 0 or self.x > self.root.winfo_screenwidth() - SPRITE_PX
+
+    def come_back(self) -> None:
+        if self.bed == "away":                       # not if you woke him meanwhile
+            self.bed, self.direction = "returning", -self.bed_side
+
+    def wake(self) -> None:
+        """You want him, or he has something to tell you. Counts as being used, so bedtime waits five minutes."""
+        self.last_used = time.monotonic()
+        if self.bed is None:
+            return
+        self.bed = None
+        sw = self.root.winfo_screenwidth()
+        inside = self.home_x = min(max(self.x, FLY_MARGIN), sw - SPRITE_PX - FLY_MARGIN)
+        if inside != self.x:                         # he was on his way out, or off screen: walk back in
+            self.direction = 1 if inside > self.x else -1
+            self.wander_to = inside
 
     # ---------- flying (when idle) ----------
     def schedule_flight(self) -> None:
@@ -545,9 +631,14 @@ class TaoWindow:
                    for x0, x1, y, _ in self.current_runs)
 
     def pace(self) -> None:
-        if abs(self.x + self.direction * WALK_STEP - self.home_x) > WALK_RANGE:
-            self.direction *= -1
-        self.x += self.direction * WALK_STEP
+        """Back and forth around home_x while thinking, without walking off the screen."""
+        on_screen = lambda x: 0 <= x <= self.root.winfo_screenwidth() - SPRITE_PX
+        ahead = self.x + self.direction * WALK_STEP
+        if abs(ahead - self.home_x) > WALK_RANGE or (on_screen(self.x) and not on_screen(ahead)):
+            self.direction *= -1                    # the end of his beat, or the edge of the screen
+            ahead = self.x + self.direction * WALK_STEP
+        if on_screen(ahead) or not on_screen(self.x):
+            self.x = ahead
         self.move_window()
 
     def move_window(self) -> None:
@@ -565,6 +656,9 @@ class TaoWindow:
                 self.stop_wandering()
             if self.flight is not None:             # caught mid-flight: same
                 self.land()
+            if self.bed in ("leaving", "returning"):    # caught on his way to bed: he's up again
+                self.wake()
+                self.stop_wandering()
             self.drag = (event.x_root, event.y_root, self.x, self.y, False)
 
     def on_drag(self, event) -> None:
@@ -583,7 +677,7 @@ class TaoWindow:
             return
         moved = self.drag[4]
         self.drag = None
-        if moved:
+        if moved:                                   # carried somewhere. If he's asleep, he stays asleep.
             return
         if event.state & CONTROL_KEY:               # Ctrl+click = right-click on a Mac
             self.show_menu(event)
