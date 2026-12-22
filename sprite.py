@@ -266,9 +266,12 @@ def side(dy=0, hy=0, step=None, wing="fold", quack=0, blink=False, smoke_phase=N
 # ---------- asleep (faces right; left is this, mirrored) ----------
 def letter_z(fx, x, y, size, backwards=False):
     """backwards: drawn mirrored, for the frame that gets flipped to face left, so it still reads as a Z."""
-    fx.append(("line", x, y, x + size, y, P["zzz"]))
-    fx.append(("line", x, y, x + size, y + size, P["zzz"]) if backwards else ("line", x + size, y, x, y + size, P["zzz"]))
-    fx.append(("line", x, y + size, x + size, y + size, P["zzz"]))
+    strokes = [(x, y, x + size, y),
+               (x, y, x + size, y + size) if backwards else (x + size, y, x, y + size),
+               (x, y + size, x + size, y + size)]
+    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):                # a dark edge, so it shows on a pale screen
+        fx.extend(("line", x0 + dx, y0 + dy, x1 + dx, y1 + dy, P["outline"]) for x0, y0, x1, y1 in strokes)
+    fx.extend(("line", *stroke, P["zzz"]) for stroke in strokes)
 
 def sleeping(f, facing_left=False):
     """Lying down under his blanket, head on the pillow, hat still on. He breathes; Zs float up and away."""
@@ -306,7 +309,7 @@ def sleeping(f, facing_left=False):
     for start in (0, SLEEP_FRAMES // 2):
         age = (f - start) % SLEEP_FRAMES
         if age < SLEEP_FRAMES - 1:                                   # gone for a beat before the next one
-            letter_z(fx, 53 + age + (age % 2), 38 - 5 * age, 2 + (age + 1) // 2, backwards=facing_left)
+            letter_z(fx, 53 + age + (age % 2), 38 - 5 * age, 3 + (age + 1) // 2, backwards=facing_left)
     return g, fx
 
 
